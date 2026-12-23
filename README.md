@@ -84,10 +84,14 @@ being sent to any outside service.
 
 A person reads each drafted case and approves or rejects it. The screen shows the AI's
 report next to the evidence, with the transactions it cites highlighted, so every claim
-can be checked. A decision needs the reviewer's name and a reason, and the narrative can
+can be checked. A decision needs the reviewer's name and a reason, approving needs two checks ticked, and the narrative can
 be edited first. Every decision is kept, in the case's history and in
 `reports/cases/_decisions.jsonl`, so changing one later never erases the earlier one.
 The true labels are never shown: reviewers judge the evidence, not the answer key.
+
+Alerts that share an account within 24 hours are shown as one case per ring, with a picture of
+how the money moved. A decision covers the report being read plus any linked alerts the reviewer
+picks, and each of those gets its own entry in the decision log.
 
 ## The MCP server
 
@@ -112,6 +116,31 @@ Lets Claude, or any other app that supports MCP, investigate the alerts itself.
 
 Every tool only reads. There is no tool to approve or close a case, because a person does
 that. `trace_money` links payments by timing and amount, which is a lead, not proof.
+
+## Version B: the AI looks things up
+
+`investigator.py` (version A) reads one evidence pack and writes one report. `agent.py`
+(version B) starts from the same pack, instructions and AI model, then chooses up to 6 lookups
+in the ledger, writes the report, and gets one chance to fix any id or amount it was never shown.
+
+    python src/agent.py --ids reports/eval_ids.txt --limit 1
+    python src/compare_versions.py
+
+Reports go to `reports/cases_b/`. Progress is saved after every step, so when the free daily
+quota runs out, run the same command again later. `compare_versions.py` scores both versions on
+the alerts they have both done.
+
+## Results and Power BI
+
+The review screen has a second page, **Model performance**, which compares the two models and,
+once version B has done every test case, the two AI investigators. It uses the true answers, so
+finish reviewing before you open it.
+
+    python src/results.py
+
+writes the same results to `reports/powerbi/` as CSV files for Power BI: `models`,
+`review_budget`, `payment_types` and `alerts` (one row per alert, with its case and outcome).
+Amounts are in different currencies, so don't add them together.
 
 ## Roadmap
 
