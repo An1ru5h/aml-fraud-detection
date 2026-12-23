@@ -1,0 +1,10 @@
+data/*
+!data/.gitkeep
+reports/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Links into .venv that a tool created; they would be broken for anyone else
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit

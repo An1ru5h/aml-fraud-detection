@@ -1,0 +1,6 @@
+# Only this computer can open the review screen; nothing is sent to Streamlit.
+[server]
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
