@@ -182,11 +182,12 @@ def investigate_gemini(pack, model=MODELS["gemini"], effort="medium", api_key=No
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key,
                "Api-Revision": "2026-05-20"}
+    timeouts = 0
     for attempt in range(retries + 1):
         try:
             data = post(GEMINI_URL, body, headers)
             break
-        except urllib.error.HTTPError as e:
+        except urllib.error.HTTPError as e:  # the server answered with an error
             if e.code != 429:
                 raise
             if attempt == retries:
@@ -194,6 +195,15 @@ def investigate_gemini(pack, model=MODELS["gemini"], effort="medium", api_key=No
             pause = int(e.headers.get("Retry-After") or wait * (attempt + 1))
             print(f"    rate limited; waiting {pause}s")
             time.sleep(pause)
+        except (TimeoutError, urllib.error.URLError) as e:  # no answer at all
+            if not (isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)):
+                raise  # e.g. no network: not worth retrying
+            timeouts += 1
+            if timeouts > 1:
+                raise TimeoutError("no reply from Gemini, twice") from e
+            print("    no reply in time; trying once more")
+    else:  # every attempt used up without a reply
+        raise QuotaExceeded("Gemini gave no usable reply after several attempts")
     u = data.get("usage", {})
     usage = {"input_tokens": u.get("total_input_tokens", 0),
              "output_tokens": u.get("total_output_tokens", 0) + u.get("total_thought_tokens", 0),
@@ -277,7 +287,7 @@ def main(argv=None, client=None, post=None):
         client = client or anthropic.Anthropic()
         run = lambda pack: investigate(client, pack, model, args.effort)
 
-    spent_in = spent_out = 0
+    spent_in = spent_out = skipped_in_a_row = 0
     for n, pack in enumerate(todo, 1):
         if n > 1 and pause:
             time.sleep(pause)
@@ -286,6 +296,13 @@ def main(argv=None, client=None, post=None):
         except QuotaExceeded as e:
             print(f"  {pack['alert_id']}: {e}; stopping. Run again later to continue.")
             break
+        except TimeoutError as e:
+            skipped_in_a_row += 1
+            print(f"  [{n}/{len(todo)}] {pack['alert_id']}: {e}; skipped")
+            if skipped_in_a_row >= 2:
+                print("  Two alerts in a row got no reply; stopping. Check the network and run again.")
+                break
+            continue
         except urllib.error.HTTPError as e:
             print(f"  {pack['alert_id']}: Gemini error {e.code}: {e.read()[:300]!r}")
             if e.code in (400, 401, 403, 404):
@@ -297,6 +314,7 @@ def main(argv=None, client=None, post=None):
         except (anthropic.APIConnectionError, urllib.error.URLError):
             print(f"  {pack['alert_id']}: network error; stopping")
             break
+        skipped_in_a_row = 0
         case = {"alert_id": pack["alert_id"], "status": "pending_review",
                 "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), **result}
         spent_in += result["usage"]["input_tokens"]

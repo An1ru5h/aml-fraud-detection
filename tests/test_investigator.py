@@ -154,6 +154,31 @@ def test_gemini_bad_reply_is_not_saved(packs, tmp_path):
     assert run_gemini(ps[:1], tmp_path, lambda *a: unfinished) == []
 
 
+def test_gemini_retries_once_after_no_reply(packs, tmp_path):
+    _, ps = packs
+    replies = [TimeoutError("The read operation timed out"), gemini_reply(report_citing([]))]
+
+    def post(url, body, headers):
+        r = replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    assert run_gemini(ps[:1], tmp_path, post) == [ps[0]["alert_id"]]
+
+
+def test_gemini_stops_when_nothing_replies(packs, tmp_path):
+    _, ps = packs
+    calls = []
+
+    def post(url, body, headers):
+        calls.append(1)
+        raise TimeoutError("The read operation timed out")
+
+    assert run_gemini(ps, tmp_path, post) == []  # 5 alerts waiting
+    assert len(calls) == 4  # two alerts, each tried twice, then it stops
+
+
 def test_gemini_bad_key_stops_at_once(packs, tmp_path):
     _, ps = packs
     calls = []
