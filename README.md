@@ -89,6 +89,30 @@ be edited first. Every decision is kept, in the case's history and in
 `reports/cases/_decisions.jsonl`, so changing one later never erases the earlier one.
 The true labels are never shown: reviewers judge the evidence, not the answer key.
 
+## The MCP server
+
+Lets Claude, or any other app that supports MCP, investigate the alerts itself.
+
+1. `pip install -r requirements.txt`
+2. `python src/ledger.py data/HI-Small_Trans.csv` builds `data/ledger.db` once (about 500 MB,
+   under a minute or two). The laundering labels are never copied into it.
+3. Connect it to Claude Code, from the project folder:
+
+       claude mcp add aml -- .venv\Scripts\python.exe src\mcp_server.py
+
+| Tool | What it does |
+|---|---|
+| `list_alerts` | Lists the model's alerts, highest score first |
+| `get_evidence` | Gets one alert's evidence pack |
+| `related_alerts` | Finds alerts that share an account within 24 hours |
+| `account_activity` | Lists an account's transactions |
+| `account_summary` | Shows who an account pays and is paid by, and the largest payments |
+| `trace_money` | Follows money forward or backward, up to 5 steps |
+| `check_report` | Checks that every transaction id and amount in a report is real |
+
+Every tool only reads. There is no tool to approve or close a case, because a person does
+that. `trace_money` links payments by timing and amount, which is a lead, not proof.
+
 ## Roadmap
 
 1. XGBoost baseline

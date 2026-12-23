@@ -6,3 +6,4 @@ pytest
 torch>=2.2
 anthropic>=2.0
 streamlit>=1.40
+mcp>=2.3,<3
