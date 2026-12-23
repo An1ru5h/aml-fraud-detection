@@ -154,6 +154,31 @@ def test_gemini_bad_reply_is_not_saved(packs, tmp_path):
     assert run_gemini(ps[:1], tmp_path, lambda *a: unfinished) == []
 
 
+def test_gemini_overloaded_waits_then_continues(packs, tmp_path):
+    _, ps = packs
+    replies = [http_error(503, retry_after="0"), http_error(503, retry_after="0"), gemini_reply(report_citing([]))]
+
+    def post(url, body, headers):
+        r = replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    assert run_gemini(ps[:1], tmp_path, post) == [ps[0]["alert_id"]]
+
+
+def test_gemini_still_overloaded_stops_the_run(packs, tmp_path):
+    _, ps = packs
+    calls = []
+
+    def post(url, body, headers):
+        calls.append(1)
+        raise http_error(503, retry_after="0")
+
+    assert run_gemini(ps, tmp_path, post) == []
+    assert len(calls) == 4  # one alert, four tries, then the whole run stops instead of skipping on
+
+
 def test_gemini_retries_once_after_no_reply(packs, tmp_path):
     _, ps = packs
     replies = [TimeoutError("The read operation timed out"), gemini_reply(report_citing([]))]
@@ -177,6 +202,85 @@ def test_gemini_stops_when_nothing_replies(packs, tmp_path):
 
     assert run_gemini(ps, tmp_path, post) == []  # 5 alerts waiting
     assert len(calls) == 4  # two alerts, each tried twice, then it stops
+
+
+def groq_reply(report, finish_reason="stop"):
+    return {"model": "openai/gpt-oss-120b",
+            "choices": [{"finish_reason": finish_reason,
+                         "message": {"role": "assistant", "content": json.dumps(report)}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 250}}
+
+
+def run_groq(ps, tmp_path, post, limit=5):
+    alerts = tmp_path / "alerts.json"
+    alerts.write_text(json.dumps(ps))
+    investigator.main(["--provider", "groq", "--alerts", str(alerts), "--out", str(tmp_path / "cases"),
+                       "--limit", str(limit), "--pause", "0"], post=post)
+    return sorted(p.stem for p in (tmp_path / "cases").glob("*.json"))
+
+
+def test_groq_report_is_saved_with_strict_schema(packs, tmp_path):
+    _, ps = packs
+    sent = []
+
+    def post(url, body, headers):
+        sent.append((url, body, headers))
+        return groq_reply(report_citing([ps[0]["alert_id"], "T99999999"]))
+
+    assert run_groq(ps[:1], tmp_path, post) == [ps[0]["alert_id"]]
+    url, body, headers = sent[0]
+    assert url == investigator.GROQ_URL and headers["Authorization"].startswith("Bearer ")
+    fmt = body["response_format"]["json_schema"]
+    assert fmt["strict"] is True and fmt["schema"] == investigator.SCHEMA
+    assert body["messages"][0] == {"role": "system", "content": investigator.SYSTEM}
+    case = json.loads((tmp_path / "cases" / f"{ps[0]['alert_id']}.json").read_text())
+    assert case["unknown_ids"] == ["T99999999"] and case["usage"]["output_tokens"] == 250
+
+
+def test_groq_rate_limit_waits_and_cut_off_reply_is_not_saved(packs, tmp_path):
+    _, ps = packs
+    replies = [http_error(429, retry_after="0.2"), groq_reply(report_citing([]))]
+
+    def post(url, body, headers):
+        r = replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    assert run_groq(ps[:1], tmp_path, post) == [ps[0]["alert_id"]]
+    cut_off = groq_reply(report_citing([]), finish_reason="length")
+    (tmp_path / "b").mkdir()
+    assert run_groq(ps[1:2], tmp_path / "b", lambda *a: cut_off) == []
+
+
+def groq_schema_error():
+    body = b'{"error":{"message":"Generated JSON does not match","code":"json_validate_failed"}}'
+    return urllib.error.HTTPError(investigator.GROQ_URL, 400, "error", {}, io.BytesIO(body))
+
+
+def test_groq_bad_draft_is_retried_then_skipped_without_stopping(packs, tmp_path):
+    _, ps = packs
+    calls = []
+
+    def post(url, body, headers):
+        calls.append(1)
+        if len(calls) <= 3:  # first alert: three bad drafts, then the second alert works
+            raise groq_schema_error()
+        return groq_reply(report_citing([]))
+
+    assert run_groq(ps[:2], tmp_path, post) == [ps[1]["alert_id"]]
+    assert len(calls) == 4
+
+    retried = []
+
+    def post_once_bad(url, body, headers):
+        retried.append(1)
+        if len(retried) == 1:
+            raise groq_schema_error()
+        return groq_reply(report_citing([]))
+
+    (tmp_path / "b").mkdir()
+    assert run_groq(ps[2:3], tmp_path / "b", post_once_bad) == [ps[2]["alert_id"]]
 
 
 def test_gemini_bad_key_stops_at_once(packs, tmp_path):

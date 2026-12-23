@@ -1,14 +1,17 @@
 """Draft a case report for each alert with an AI model. A person then approves or rejects it.
 
 Usage: python src/investigator.py --limit 5                      (Gemini, free tier)
+       python src/investigator.py --provider groq --limit 5      (Groq, free tier)
        python src/investigator.py --provider claude --limit 5    (Claude, paid)
 Run alerts.py first. --limit sets how many alerts to draft (highest scores first), since
 calls cost money or use up a free daily quota. Alerts that already have a case file are skipped.
-Keys are read from the environment: GEMINI_API_KEY for Gemini; ANTHROPIC_API_KEY or an
-`ant auth login` sign-in for Claude.
+Keys are read from the environment: GEMINI_API_KEY for Gemini; GROQ_API_KEY for Groq;
+ANTHROPIC_API_KEY or an `ant auth login` sign-in for Claude.
 """
 import argparse
+import io
 import json
+import math
 import os
 import time
 import urllib.error
@@ -21,10 +24,14 @@ import anthropic
 from pydantic import BaseModel, ValidationError
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS = {"gemini": "gemini-4-hydrogen", "claude": "claude-opus-5-5"}
+MODELS = {"gemini": "gemini-4-hydrogen", "groq": "openai/gpt-oss-120b", "claude": "claude-opus-5-5"}
 PRICE_PER_MTOK = {"claude-opus-5-5": (4.00, 20.00), "claude-haiku-5-5": (0.10, 0.50),
-                  "gemini-4-hydrogen": (0.0, 0.0)}  # input, output; free tier. For the estimate only
+                  "gemini-4-hydrogen": (0.0, 0.0),
+                  "openai/gpt-oss-120b": (0.0, 0.0)}  # input, output; free tiers. For the estimate only
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+KEYS = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY"}
+RETRYABLE = (429, 500, 502, 503, 504)  # rate limited, or the service is overloaded: wait and retry
 
 TYPOLOGIES = ["fan-out", "fan-in", "cycle", "scatter-gather", "gather-scatter", "bipartite",
               "stack", "pass-through", "rapid-movement", "structuring", "none-identified"]
@@ -169,6 +176,79 @@ def _post_json(url, body, headers, timeout=300):
         return json.loads(resp.read())
 
 
+def _post_with_retries(name, url, body, headers, post, retries, wait):
+    """POST and return the JSON reply. Waits and retries when rate limited or overloaded; one retry
+    when nothing replies. Raises QuotaExceeded when retries run out, so the run stops."""
+    timeouts = 0
+    for attempt in range(retries + 1):
+        try:
+            return post(url, body, headers)
+        except urllib.error.HTTPError as e:  # the server answered with an error
+            if e.code not in RETRYABLE:
+                raise
+            busy = e.code != 429
+            if attempt == retries:
+                raise QuotaExceeded(f"{name} is overloaded (error {e.code})" if busy
+                                    else f"{name} rate limit or daily quota reached") from e
+            pause = math.ceil(float(e.headers.get("Retry-After") or wait * (attempt + 1)))
+            print(f"    {name + ' overloaded' if busy else 'rate limited'} (error {e.code}); waiting {pause}s")
+            time.sleep(pause)
+        except (TimeoutError, urllib.error.URLError) as e:  # no answer at all
+            if not (isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)):
+                raise  # e.g. no network: not worth retrying
+            timeouts += 1
+            if timeouts > 1:
+                raise TimeoutError(f"no reply from {name}, twice") from e
+            print("    no reply in time; trying once more")
+    raise QuotaExceeded(f"{name} gave no usable reply after several attempts")
+
+
+def investigate_groq(pack, model=MODELS["groq"], effort="medium", api_key=None, post=_post_json,
+                     retries=3, wait=30):
+    """One call to Groq's chat completions API (OpenAI format), with the same prompt and report
+    format as the other providers. Strict mode makes the reply follow SCHEMA."""
+    body = {
+        "model": model,
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": render(pack)}],
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "case_report", "strict": True, "schema": SCHEMA}},
+        "reasoning_effort": effort if effort in ("low", "medium", "high") else "high",
+        "include_reasoning": False,  # we only keep the report
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}",
+               "User-Agent": "aml-investigator"}
+    for tries in range(1, 4):
+        try:
+            data = _post_with_retries("Groq", GROQ_URL, body, headers, post, retries, wait)
+            break
+        except urllib.error.HTTPError as e:
+            # In strict mode Groq checks the reply itself and returns 400 json_validate_failed when the
+            # model wrote one that doesn't fit the schema. That is one bad draft, not a bad request.
+            if e.code != 400:
+                raise
+            detail = e.read()
+            if b"json_validate_failed" not in detail:
+                e.fp = io.BytesIO(detail)  # so the caller can still print it
+                raise
+            print(f"    reply did not fit the report format (try {tries} of 3)")
+    else:
+        empty = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+        return {"error": "reply did not fit the report format, 3 tries", "model": model, "usage": empty}
+    u = data.get("usage", {})
+    usage = {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0),
+             "cache_read_input_tokens": (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0)}
+    choice = (data.get("choices") or [{}])[0]
+    if choice.get("finish_reason") != "stop":
+        return {"error": f"stopped early: {choice.get('finish_reason')}", "model": model, "usage": usage}
+    try:
+        report = CaseReport.model_validate_json(choice["message"]["content"] or "")
+    except ValidationError as e:
+        return {"error": f"reply did not match the report format ({e.error_count()} problems)",
+                "model": model, "usage": usage}
+    return {"report": report.model_dump(), "unknown_ids": unknown_ids(report, pack),
+            "model": data.get("model", model), "usage": usage}
+
+
 def investigate_gemini(pack, model=MODELS["gemini"], effort="medium", api_key=None, post=_post_json,
                        retries=3, wait=30):
     """One call to Gemini's Interactions API, with the same prompt and report format as Claude."""
@@ -182,28 +262,7 @@ def investigate_gemini(pack, model=MODELS["gemini"], effort="medium", api_key=No
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key,
                "Api-Revision": "2026-05-20"}
-    timeouts = 0
-    for attempt in range(retries + 1):
-        try:
-            data = post(GEMINI_URL, body, headers)
-            break
-        except urllib.error.HTTPError as e:  # the server answered with an error
-            if e.code != 429:
-                raise
-            if attempt == retries:
-                raise QuotaExceeded("Gemini rate limit or daily quota reached") from e
-            pause = int(e.headers.get("Retry-After") or wait * (attempt + 1))
-            print(f"    rate limited; waiting {pause}s")
-            time.sleep(pause)
-        except (TimeoutError, urllib.error.URLError) as e:  # no answer at all
-            if not (isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)):
-                raise  # e.g. no network: not worth retrying
-            timeouts += 1
-            if timeouts > 1:
-                raise TimeoutError("no reply from Gemini, twice") from e
-            print("    no reply in time; trying once more")
-    else:  # every attempt used up without a reply
-        raise QuotaExceeded("Gemini gave no usable reply after several attempts")
+    data = _post_with_retries("Gemini", GEMINI_URL, body, headers, post, retries, wait)
     u = data.get("usage", {})
     usage = {"input_tokens": u.get("total_input_tokens", 0),
              "output_tokens": u.get("total_output_tokens", 0) + u.get("total_thought_tokens", 0),
@@ -250,18 +309,18 @@ def investigate(client, pack, model=MODELS["claude"], effort="medium"):
 
 def main(argv=None, client=None, post=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--provider", default="gemini", choices=["gemini", "claude"])
+    ap.add_argument("--provider", default="gemini", choices=["gemini", "groq", "claude"])
     ap.add_argument("--alerts", default=str(ROOT / "reports" / "alerts.json"))
     ap.add_argument("--out", default=str(ROOT / "reports" / "cases"))
     ap.add_argument("--limit", type=int, default=5, help="how many alerts to draft, highest scores first")
     ap.add_argument("--ids", help="draft only these alerts: comma-separated ids, or a file with one per line")
-    ap.add_argument("--model", help="defaults to gemini-4-hydrogen or claude-opus-5-5")
+    ap.add_argument("--model", help="defaults to gemini-4-hydrogen, openai/gpt-oss-120b or claude-opus-5-5")
     ap.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     ap.add_argument("--pause", type=float, default=None,
-                    help="seconds between calls; default 5 for Gemini's free tier, 0 for Claude")
+                    help="seconds between calls; default 5 for the free tiers (Gemini, Groq), 0 for Claude")
     args = ap.parse_args(argv)
     model = args.model or MODELS[args.provider]
-    pause = args.pause if args.pause is not None else (5.0 if args.provider == "gemini" else 0.0)
+    pause = args.pause if args.pause is not None else (5.0 if args.provider in KEYS else 0.0)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -278,11 +337,13 @@ def main(argv=None, client=None, post=None):
     todo = [p for p in packs if not (out / f"{p['alert_id']}.json").exists()][: args.limit]
     print(f"{len(packs):,} alerts; drafting {len(todo)} with {model}")
 
-    if args.provider == "gemini":
-        key = os.environ.get("GEMINI_API_KEY")
+    if args.provider in KEYS:
+        name = KEYS[args.provider]
+        key = os.environ.get(name)
         if not key and post is None:
-            raise SystemExit("Set GEMINI_API_KEY first (setx GEMINI_API_KEY \"...\", then open a new terminal).")
-        run = lambda pack: investigate_gemini(pack, model, args.effort, key, post or _post_json)
+            raise SystemExit(f"Set {name} first (setx {name} \"...\", then open a new terminal).")
+        call = investigate_gemini if args.provider == "gemini" else investigate_groq
+        run = lambda pack: call(pack, model, args.effort, key, post or _post_json)
     else:
         client = client or anthropic.Anthropic()
         run = lambda pack: investigate(client, pack, model, args.effort)
@@ -304,7 +365,7 @@ def main(argv=None, client=None, post=None):
                 break
             continue
         except urllib.error.HTTPError as e:
-            print(f"  {pack['alert_id']}: Gemini error {e.code}: {e.read()[:300]!r}")
+            print(f"  {pack['alert_id']}: {args.provider} error {e.code}: {e.read()[:300]!r}")
             if e.code in (400, 401, 403, 404):
                 break  # a bad key, model or request fails the same way for every alert
             continue
