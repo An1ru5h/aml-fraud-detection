@@ -149,6 +149,11 @@ def test_bad_format_is_retried_and_big_request_is_shortened(folder):
     assert saved(folder)["report"]["recommendation"] == "escalate"
 
 
+def test_refused_request_shows_the_reason_and_stops(folder, capsys):
+    sent = run(folder, [error(403, b'{"error":{"message":"Access denied"}}')], "T0,T1")
+    assert len(sent) == 1 and "Groq error 403" in (out := capsys.readouterr().out) and "Access denied" in out
+
+
 def test_cut_off_report_is_not_saved_but_lookups_are(folder):
     run(folder, [reply("ok"), reply(report(), finish="length")])
     assert not (folder / "b" / "T0.json").exists()

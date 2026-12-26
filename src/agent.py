@@ -14,7 +14,6 @@ Every lookup only reads, the true labels cannot be reached, and a person still d
 Progress is saved after every step, so a run stopped by the free quota carries on where it was.
 """
 import argparse
-import io
 import json
 import os
 import re
@@ -249,7 +248,7 @@ class Agent:
                 data = _post_with_retries("Groq", GROQ_URL, body, self.headers, self._post, self.retries, self.wait)
             except urllib.error.HTTPError as e:
                 detail = e.read()
-                e.fp = io.BytesIO(detail)  # so the caller can still print it
+                e.detail = detail  # the body can only be read once; main prints it
                 if e.code == 413 and limit > self.limit * 0.5:
                     limit = int(limit * 0.8)
                     print("    request too big for the plan; sending a shorter one")
@@ -394,7 +393,7 @@ def main(argv=None, post=None):
             print(f"    {e}. Progress is saved; run the same command again.")
             break
         except urllib.error.HTTPError as e:
-            print(f"    Groq error {e.code}: {e.read()[:300]!r}")
+            print(f"    Groq error {e.code}: {getattr(e, 'detail', b'')[:300].decode(errors='replace') or 'no reason given'}")
             if e.code in (401, 403, 404):
                 break  # a bad key or model fails the same way for every alert
             continue

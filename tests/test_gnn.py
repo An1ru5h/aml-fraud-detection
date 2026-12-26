@@ -36,7 +36,8 @@ def scores(df, pre, model):
         return model(*graph.inputs(torch.arange(len(df)))).numpy()
 
 
-def test_neighbours_match_slow_version():
+@pytest.mark.parametrize("window", [1440, 3 * 1440])
+def test_neighbours_match_slow_version(window):
     # Few accounts and a short span, so every row has many neighbours.
     rng = np.random.default_rng(0)
     n = 600
@@ -45,7 +46,7 @@ def test_neighbours_match_slow_version():
         "sender": rng.choice(list("abcde"), n), "receiver": rng.choice(list("abcde"), n),
     })
     k = 3
-    graph = TransactionGraph(df, np.zeros((n, 1), "float32"), np.zeros((n, 1), "int64"), k=k)
+    graph = TransactionGraph(df, np.zeros((n, 1), "float32"), np.zeros((n, 1), "int64"), k=k, window=window)
     got = graph.gather(torch.arange(n))
     t, s, r = minutes(df), df["sender"].to_numpy(), df["receiver"].to_numpy()
     for name, g in zip(SETS, got):
@@ -54,7 +55,7 @@ def test_neighbours_match_slow_version():
         far = r if name.endswith("out") else s
         other = r if name.startswith("sender") else s
         for i in range(n):
-            m = np.flatnonzero((hist == centre[i]) & (t >= t[i] - 1440) & (t < t[i]))
+            m = np.flatnonzero((hist == centre[i]) & (t >= t[i] - window) & (t < t[i]))
             newest = m[::-1][:k]  # rows are in time order
             valid = g["valid"][i].numpy()
             assert g["count"][i] == len(m)
@@ -84,8 +85,8 @@ def test_label_is_not_an_input(df):
 
 def test_training_runs_end_to_end(csv, tmp_path):
     results = train_gnn.main([str(csv), "--out", str(tmp_path), "--epochs", "1",
-                              "--batch", "512", "--k", "4", "--device", "cpu"])
+                              "--batch", "512", "--k", "4", "--device", "cpu", "--window-hours", "72"])
     saved = json.loads((tmp_path / "gnn.json").read_text())
-    assert 0 <= saved["gnn"]["pr_auc"] <= 1
+    assert 0 <= saved["gnn"]["pr_auc"] <= 1 and saved["settings"]["window_hours"] == 72
     assert saved["gnn"] == json.loads(json.dumps(results["gnn"]))
     assert (tmp_path / "gnn_model.pt").exists()

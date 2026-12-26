@@ -58,6 +58,15 @@ Test whether it relies on payment format, which may be a quirk of the synthetic 
     python src/analyze_baseline.py data/HI-Small_Trans.csv
     python src/train_gnn.py data/HI-Small_Trans.csv --drop payment_format --name gnn_no_format
 
+## Looking further back
+
+The graph model looks at the 24 hours before each transaction. To try 7 days:
+
+    python src/train_gnn.py data/HI-Small_Trans.csv --window-hours 168 --name gnn_7d
+    python src/compare_models.py
+
+Choose between models by their validation score, not their test score.
+
 ## The AI investigator
 
 For each alert, Claude explains why it looks suspicious and drafts a case report for a

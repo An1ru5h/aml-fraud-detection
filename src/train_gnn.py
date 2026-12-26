@@ -34,6 +34,7 @@ def main(argv=None):
     ap.add_argument("--patience", type=int, default=3, help="stop after this many epochs without improvement")
     ap.add_argument("--batch", type=int, default=2048)
     ap.add_argument("--k", type=int, default=16, help="neighbours of each kind")
+    ap.add_argument("--window-hours", type=int, default=24, help="how far back to look for neighbours")
     ap.add_argument("--pos-weight", type=float, default=10.0, help="extra weight on laundering rows")
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -41,6 +42,8 @@ def main(argv=None):
     ap.add_argument("--drop", nargs="*", default=[], help="features to leave out, e.g. payment_format")
     ap.add_argument("--name", default="gnn", help="name of the results and model files")
     args = ap.parse_args(argv)
+    if args.window_hours < 1:
+        ap.error("--window-hours must be at least 1")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(args.seed)
@@ -60,7 +63,7 @@ def main(argv=None):
     X = X.drop(columns=args.drop)
     pre = Preprocessor().fit(X, train)
     num, cat = pre.transform(X)
-    graph = TransactionGraph(df, num, cat, k=args.k, device=args.device)
+    graph = TransactionGraph(df, num, cat, k=args.k, window=60 * args.window_hours, device=args.device)
     del num, cat
 
     model = NeighbourhoodGNN(graph.num.shape[1], pre.cat_sizes).to(args.device)

@@ -135,7 +135,8 @@ def main():
     Xm = X.drop(columns=settings.get("drop", []))
     pre = Preprocessor().fit(Xm, train)  # same fit as in training: same rows, same data
     num, cat = pre.transform(Xm)
-    graph = TransactionGraph(df, num, cat, k=settings["k"], device=args.device)
+    graph = TransactionGraph(df, num, cat, k=settings["k"], window=60 * settings.get("window_hours", 24),
+                             device=args.device)
     del num, cat
     model = NeighbourhoodGNN(graph.num.shape[1], pre.cat_sizes).to(args.device)
     model.load_state_dict(torch.load(out / f"{args.name}_model.pt", map_location=args.device))
