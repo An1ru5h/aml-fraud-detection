@@ -213,9 +213,9 @@ with st.form(f"decision_{case['alert_id']}"):
     # Only alerts still waiting can be added, so an earlier decision is never changed by accident.
     others = [a for a in linked["alerts"] if a != case["alert_id"]
               and statuses.get(a, "pending_review") == "pending_review"]
-    also = st.multiselect("Other linked alerts this decision covers", others,
+    also = st.multiselect("Other linked alerts an approval also covers", others,
                           default=[a for a in others if a in cited],
-                          help="The ones this report cites are already chosen. Add or remove any.") if others else []
+                          help="The ones this report cites are already chosen. Add or remove any. Rejecting covers only this report.") if others else []
     st.markdown("**Before you approve**")
     ticked = [st.checkbox(text, key=f"check{n}_{case['alert_id']}") for n, text in enumerate(CHECKS)]
     reason = st.text_area("Reason for your decision (required)", key=f"reason_{case['alert_id']}")
@@ -226,13 +226,13 @@ with st.form(f"decision_{case['alert_id']}"):
         try:
             if approve and not all(ticked):
                 raise ValueError("tick both checks before you approve")
-            decide_group(CASES, case["alert_id"], also, "approved" if approve else "rejected",
+            decide_group(CASES, case["alert_id"], also if approve else [], "approved" if approve else "rejected",
                          reviewer or "", reason, narrative, CHECKS if approve else None)
         except ValueError as e:
             st.error(str(e).capitalize() + ".")
         else:
             # Next: another undecided report in this case, then the next case.
-            done = {case["alert_id"], *also}
+            done = {case["alert_id"], *(also if approve else [])}
             here = [c["alert_id"] for c in linked["reports"] if c["alert_id"] not in done
                     and c.get("status", "pending_review") == "pending_review"]
             later = keys[keys.index(linked["key"]) + 1:] + keys[: keys.index(linked["key"])]
@@ -241,5 +241,5 @@ with st.form(f"decision_{case['alert_id']}"):
             elif later:
                 st.session_state["go_to"] = (later[0], None)
             word = "approved" if approve else "rejected"
-            st.toast(f"{case['alert_id']} {word}" + (f" with {len(also)} linked alerts" if also else ""))
+            st.toast(f"{case['alert_id']} {word}" + (f" with {len(also)} linked alerts" if also and approve else ""))
             st.rerun()

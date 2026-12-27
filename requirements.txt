@@ -8,3 +8,6 @@ anthropic>=2.0
 streamlit>=1.40
 mcp>=2.3,<3
 lightgbm>=4.5
+fastapi>=0.115
+uvicorn>=0.30
+httpx

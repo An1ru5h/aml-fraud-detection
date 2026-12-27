@@ -1,0 +1,8 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy
+pandas>=2.0
+torch>=2.2
+lightgbm>=4.5
+streamlit>=1.55
+pydantic>=2
+anthropic>=0.40

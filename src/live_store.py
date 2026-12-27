@@ -30,6 +30,15 @@ def _read(path, default):
     return default
 
 
+def _swap(tmp, target):
+    for _ in range(20):  # Windows refuses the swap for a moment while someone is reading the file
+        try:
+            return os.replace(tmp, target)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(tmp, target)
+
+
 def _lines(path):
     if not Path(path).exists():
         return []
@@ -95,13 +104,13 @@ def try_payment(folder, payment, wait=8):
     raise ValueError("the replay did not answer in time. Try again")
 
 
-def cases(folder, run):
+def cases(folder, run, decisions=None):
     """Linked alerts as cases, the one with the newest alert first, each with its latest decision."""
     alerts = {a["id"]: a for a in _lines(Path(folder) / "alerts.jsonl")}
     if not alerts:
         return []
     decided = {}
-    for d in _lines(Path(folder) / "decisions.jsonl"):
+    for d in _lines(Path(folder) / "decisions.jsonl") if decisions is None else decisions:
         if d["run"] == run:
             for a in d["alerts"]:
                 decided[a] = d
@@ -144,14 +153,18 @@ def facts(alerts):
     return lines
 
 
-def decide(folder, run, case, decision, reviewer, reason):
-    """Record a person's decision on every alert in the case so far. Earlier decisions are kept."""
+def decide(folder, run, case, decision, reviewer, reason, keep=None):
+    """Record a person's decision on every alert in the case so far. Earlier decisions are kept.
+    With `keep`, a list, it is added there instead of to the file."""
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {DECISIONS}")
     if not reviewer.strip() or not reason.strip():
         raise ValueError("a decision needs your name and a reason")
     line = {"run": run, "alerts": [a["id"] for a in case["alerts"]], "decision": decision, "reviewer": reviewer.strip(),
             "reason": reason.strip(), "at": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
+    if keep is not None:
+        keep.append(line)
+        return line
     with open(Path(folder) / "decisions.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(line) + "\n")
     return line

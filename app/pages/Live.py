@@ -13,18 +13,23 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+import live_ai  # noqa: E402
 import live_store as store  # noqa: E402
 from ledger import Ledger  # noqa: E402
 
 REPORTS = Path(os.environ.get("REVIEW_REPORTS", ROOT / "reports"))
 LEDGER = Path(os.environ.get("REVIEW_LEDGER", ROOT / "data" / "ledger.db"))
 FOLDER = REPORTS / "live"
+DEMO = os.environ.get("AML_DEMO")        # the small demo that ships with the project
+PUBLIC = os.environ.get("AML_PUBLIC")    # that demo on a website: visitors share one replay, so nothing they type is stored
+HOURS = ["--hours", os.environ["AML_HOURS"]] if os.environ.get("AML_HOURS") else []
 SPEEDS = {"1 minute of payments a second": 60, "5 minutes a second": 300, "20 minutes a second": 1200}
 STATES = {"none": "Not started", "starting": "Starting", "loading": "Loading history", "running": "Live",
           "finished": "Finished", "stopped": "Stopped", "lost": "Stopped unexpectedly"}
 
 st.set_page_config(page_title="Live monitoring", layout="wide")
 ss = st.session_state
+mine = ss.setdefault("my_decisions", []) if PUBLIC else None  # None: decisions go to the file
 
 
 def money_map(alerts):
@@ -57,11 +62,14 @@ def case_name(case):
 # ---------- start and stop ----------
 now = store.status(FOLDER)
 st.title("Live monitoring")
-st.caption("A real-time simulation: IBM's synthetic payments, replayed as if they were happening now.")
+st.caption("A real-time simulation: IBM's synthetic payments, replayed as if they were happening now."
+           + (" This is a small sample picked around alerts, so alerts are far more common here than in the full data." if DEMO else ""))
 active = now["state"] in store.ACTIVE
 a, b, _ = st.columns([2, 1, 3], vertical_alignment="bottom")
 speed = a.selectbox("Speed", list(SPEEDS), index=1, disabled=active)
-if active:
+if active and PUBLIC:
+    b.caption("Everyone here is watching the same replay.")
+elif active:
     if b.button("Stop", width="stretch"):
         store.stop(FOLDER)
         st.toast("Stopping")
@@ -70,11 +78,11 @@ elif b.button("Start", type="primary", width="stretch"):
     if missing or not any((REPORTS / f"{n}_live.json").exists() for n in ("team", "gnn")):
         st.error("The live engine is not set up yet. Follow Live scoring in README.md first.")
         st.stop()
-    store.start(FOLDER, SPEEDS[speed], ["--reports", str(REPORTS), "--ledger", str(LEDGER)])
+    store.start(FOLDER, SPEEDS[speed], ["--reports", str(REPORTS), "--ledger", str(LEDGER), *HOURS])
     ss.pop("open_case", None)
     st.rerun()
 if now["state"] == "none":
-    st.info("Press Start. The first minute is spent loading two days of history, then payments begin to arrive.")
+    st.info("Press Start. The first " + ("20 seconds are" if DEMO else "minute is") + " spent loading two days of history, then payments begin to arrive.")
     st.stop()
 
 
@@ -93,10 +101,10 @@ def monitor():
         st.error("The replay stopped unexpectedly. The last lines it wrote are below.")
         st.code("\n".join(log.read_text(encoding="utf-8").splitlines()[-12:]) if log.exists() else "No log.", language=None)
     if s["state"] in ("starting", "loading"):
-        st.info("Loading two days of history, so the model knows what each account did before. This takes about a minute."
+        st.info("Loading two days of history, so the model knows what each account did before. This takes about " + ("20 seconds." if DEMO else "a minute.")
                 + (f" Now at {s['time']}." if "time" in s else ""))
         return
-    cases = store.cases(FOLDER, s.get("run"))
+    cases = store.cases(FOLDER, s.get("run"), mine)
     m = st.columns([1.1, 1.7, 1.5, 0.9, 0.9])
     m[0].metric("Status", STATES[s["state"]])
     m[1].metric("Replay time", short(s["time"]) if "time" in s else "-")
@@ -142,12 +150,80 @@ def monitor():
             st.rerun()
 
 
+def test_cases_left():
+    """How many cases the version B test still needs. It uses the same free Groq limit."""
+    ids = REPORTS / "eval_ids.txt"
+    if DEMO or not ids.exists():
+        return 0
+    return sum(not (REPORTS / "cases_b" / f"{i}.json").exists() for i in ids.read_text().split())
+
+
+def show_report(job, case):
+    r = job["result"]["report"]
+    new = len(case["alerts"]) - len(job["alerts"])
+    a, b = st.columns(2)
+    a.metric("AI recommendation", {"needs_more_information": "More information"}.get(r["recommendation"], r["recommendation"].capitalize()))
+    b.metric("AI risk level", r["risk_level"].capitalize())
+    st.caption(f"A draft by {job['result']['model']} on {job['alert']}, the highest-scoring alert, using only what had happened by "
+               f"{job['as_of']}. Check it; the decision is yours.")
+    if new > 0:
+        st.warning(f"{new} alert{'s have' if new > 1 else ' has'} joined this case since the AI looked.")
+    left = job["result"]["self_check"]["final"]
+    if left["unknown_ids"] or left["unknown_amounts"]:
+        st.warning("The AI was never shown these, so don't rely on them: " + ", ".join(left["unknown_ids"] + left["unknown_amounts"]))
+    else:
+        st.caption("Code check: every payment id and amount in the report was in the evidence.")
+    st.write(r["summary"].replace("$", "\\$"))
+    c, d = st.columns(2)
+    c.markdown("**Findings**\n" + "\n".join(f"- {f['finding']} ({', '.join(f['transaction_ids']) or 'no payment cited'})" for f in r["evidence"]).replace("$", "\\$"))
+    d.markdown("**Against**\n" + "\n".join(f"- {m}" for m in r["mitigating_factors"] or ["None given."]).replace("$", "\\$"))
+    d.markdown("**Next steps**\n" + "\n".join(f"- {m}" for m in r["next_steps"]).replace("$", "\\$"))
+    with st.expander(f"What the AI looked up ({len(job['result']['lookups'])})"):
+        for x in job["result"]["lookups"]:
+            st.markdown(f"**{x['name'].replace('_', ' ')}** `{x['arguments']}`")
+            st.code(x["result"], language=None, wrap_lines=True)
+
+
+@st.fragment(run_every=2)
+def ai_findings(case):
+    name = live_ai.job_name(now.get("run"), case)
+    job = live_ai.read(FOLDER, name)
+    if PUBLIC:
+        st.info("The AI investigator is switched off on this public demo. It works when you run the project yourself; the README shows how.")
+        return
+    if job and job["state"] in live_ai.WORKING:
+        done = (job.get("progress") or {}).get("lookups", [])
+        st.info(f"The AI is investigating. Lookups so far: {len(done)}. This can take a few minutes on Groq's free plan.")
+        for x in done:
+            st.caption(f"Looked up: {x['name'].replace('_', ' ')}")
+        return
+    if job and job["state"] == "done":
+        show_report(job, case)
+    elif job:
+        st.warning(job["message"])
+    if not live_ai.groq_key():
+        st.info("To use the AI, save a free Groq API key as GROQ_API_KEY. The README shows how.")
+        return
+    left = test_cases_left()
+    if left:
+        st.caption(f"The version B test still has {left} cases to do and uses the same free Groq limit. Using the AI here slows that test down.")
+        if not st.checkbox("Use the AI here anyway"):
+            return
+    again = job and job["state"] == "done"
+    if st.button("Investigate again" if again else "Carry on" if job else "Investigate with AI", type="secondary" if again else "primary"):
+        try:
+            live_ai.start(FOLDER, LEDGER, store.status(FOLDER), case)
+        except ValueError as e:
+            st.error(str(e).capitalize() + ".")
+        st.rerun(scope="fragment")
+
+
 monitor()
 if now["state"] in ("starting", "loading"):
     st.stop()
 
 # ---------- the open case: timeline, AI, decision ----------
-all_cases = store.cases(FOLDER, now.get("run"))
+all_cases = store.cases(FOLDER, now.get("run"), mine)
 case = store.find(all_cases, ss.get("open_case"))
 if case:
     st.divider()
@@ -163,8 +239,7 @@ if case:
             st.dataframe(pd.DataFrame(seen["shown"])[["time", "id", "from", "to", "paid", "format"]], hide_index=True, width="stretch")
             st.caption(f"Showing {len(seen['shown'])} of {seen['total']}, oldest first. Payments after the replay time are never shown.")
     st.markdown("#### AI findings")
-    st.info("The AI isn't connected to this screen yet. It shares your free Groq limit with the version B test, "
-            "so it will be added when that test is done.")
+    ai_findings(case)
 
     st.markdown("#### Your decision")
     if case["decision"]:
@@ -183,7 +258,7 @@ if case:
                     raise ValueError("choose a decision first")
                 # Only the alerts that were on screen: one may have arrived since the page was drawn.
                 seen_ids = ss.get("on_screen", {}).get(case["key"]) or [x["id"] for x in case["alerts"]]
-                store.decide(FOLDER, now.get("run"), {"alerts": [x for x in case["alerts"] if x["id"] in seen_ids]}, choice, reviewer, reason)
+                store.decide(FOLDER, now.get("run"), {"alerts": [x for x in case["alerts"] if x["id"] in seen_ids]}, choice, reviewer, reason, mine)
             except ValueError as e:
                 st.error(str(e).capitalize() + ".")
             else:

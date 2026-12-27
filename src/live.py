@@ -84,7 +84,7 @@ class LiveScorer:
     def __init__(self, model, pre, k=16, window=DAY, drop=(), device="cpu", partner=None):
         self.model, self.pre, self.k, self.window = model.to(device).eval(), pre, k, window
         self.drop, self.device = list(drop), device
-        self.partner = partner  # a second model that shares the decision: see team.Partner
+        self.partner = partner  # a second model that shares the decision: see partner.py
         self.sent, self.got, self.pair = Rolling(DAY), Rolling(DAY), Rolling(DAY)
         self.paid_out, self.came_in = Rolling(DAY), Rolling(DAY)
         # Per account: (minute, row, account on the far side) of recent payments, oldest first.
@@ -243,7 +243,7 @@ def save_setup(path, pre, settings, threshold, start):
 def load_scorer(setup, weights, device="cpu"):
     partner = None
     if "team" in setup:
-        from team import Partner
+        from partner import Partner
         partner = Partner(Path(weights).parent / setup["team"]["file"], setup["team"]["graph_weight"])
     pre = Preprocessor()
     pre.cats, pre.vocab = setup["cats"], setup["vocab"]

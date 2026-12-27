@@ -1,207 +1,137 @@
-# AI Financial Crime Investigator
+# AI Payment Investigator
 
-Finds suspicious transactions, explains them and drafts a case for a human to approve.
+**An open-source investigator for suspicious payments.** Bring your own payments and alerts. It follows the money, writes a
+report with evidence, and checks the AI's payment ids and amounts. A person makes the decision.
 
-**Status:** step 2 of 5, the graph neural network.
+![The live screen](docs/live-screen.png)
 
-## Setup (Windows)
+[Watch the 1-minute demo](docs/demo-video.mp4) of the live screen. It uses IBM's synthetic data: no real people, banks or
+money are involved.
 
-    python -m venv .venv
-    .venv\Scripts\activate
-    pip install torch --index-url https://download.pytorch.org/whl/cu128
-    pip install -r requirements.txt
+| You want to | Use |
+|---|---|
+| Investigate alerts from your own system | [Your own data](#use-it-on-your-own-data) |
+| Build it into your app | [The API](#the-api) |
+| Ask Claude or another AI app about your alerts | [The MCP server](#the-mcp-server) |
+| See it working in a few minutes | [The live demo](#try-the-live-demo) |
 
-The first `pip` line installs PyTorch with NVIDIA GPU support. Without an NVIDIA GPU,
-skip it; the second line installs the CPU version, which works but trains slowly.
+## Use it on your own data
 
-## Check that it runs, using fake data
+You need Python 3.10 or newer, a CSV of payments, and a CSV of the ones your system flagged. **This tool investigates
+alerts; it doesn't find them in your data.** To try it first, use the invented files in `examples/`:
 
-    python -m pytest
-    python src/make_sample.py
-    python src/train_baseline.py data/sample_fake.csv
-    python src/train_gnn.py data/sample_fake.csv
+    git clone https://github.com/An1ru5h/aml-fraud-detection.git
+    cd aml-fraud-detection
+    pip install -r requirements-tool.txt
+    python aml.py load examples/payments.csv --alerts examples/alerts.csv
+    python aml.py serve
 
-Scores on the fake data mean nothing. It only tests the code.
+Payments need an id, time, sender, receiver, amount and currency. Common column names are recognised, and it prints which
+column it used for what. If yours are different, say so:
 
-## Run on the real data
+    python aml.py load bank.csv --alerts flagged.csv --columns "id=Txn No,sender=Debit Party" --currency AUD --dates day-first
 
-1. On Kaggle, find "IBM Transactions for Anti Money Laundering (AML)".
-2. Download only `HI-Small_Trans.csv` and put it in `data/`.
-3. Run `python src/train_baseline.py data/HI-Small_Trans.csv`
-4. Run `python src/train_gnn.py data/HI-Small_Trans.csv`
+It stops instead of guessing when something is unclear, such as whether 03/04/2026 is in March or April. Times are kept
+to the minute.
 
-Results go to `reports/baseline.json` and `reports/gnn.json`. Run the baseline first:
-`gnn.json` then includes its XGBoost scores, for comparison.
+## The API
 
-## Design choices
+`python aml.py serve` prints a link to a page where you can try every request in your browser. Click **Authorize** there and
+paste your key, which `python aml.py key` shows. It is made once and kept in `data/mine/`, which Git ignores.
 
-- **Split by time:** train on the oldest 60%, tune on the next 20%, test on the newest 20%.
-- **No looking ahead:** features use only the 24 hours before each transaction.
-- **Thin final days are dropped:** they can be nearly all laundering, which inflates scores.
-- **No plain accuracy:** laundering is rare, so PR-AUC, precision and recall are reported.
+| Request | What it does |
+|---|---|
+| `POST /v1/payments` | Add payments. Sending one twice is safe |
+| `POST /v1/alerts` | Flag a payment, and get the case it belongs to |
+| `GET /v1/alerts/{id}/case` | The linked alerts and accounts |
+| `GET /v1/alerts/{id}/evidence` | What both accounts did in the 24 hours before and after |
+| `GET /v1/payments/{id}/trail` | Where the money may have gone, or come from |
+| `GET /v1/accounts?account=...` | Who an account pays and is paid by |
+| `POST /v1/alerts/{id}/investigation` | Ask the AI for a report. Collect it with `GET` |
 
-## The graph neural network
+    curl -X POST http://127.0.0.1:8000/v1/alerts/PAY-1292/investigation -H "X-API-Key: YOUR KEY"
 
-Accounts are nodes and transactions are edges; the model scores each transaction.
+No request approves or closes a case.
 
-- **Neighbourhood:** for a transaction from A to B, the newest 16 transactions in the
-  24 hours before it of each kind: A sending, A receiving, B sending, B receiving.
-  Same-minute transactions are left out, as with the baseline features.
-- **Message passing:** each neighbour is encoded from its baseline features, tagged with
-  how long ago it was and whether it involves the other account, then pooled with
-  attention. Labels of earlier transactions are never used.
-- **Same rules as the baseline:** same split, same threshold rule and same scores, so the
-  two can be compared directly.
+**Read every report critically.** The code check covers payment ids and amounts, not times or reasoning. In a real run on the
+example files, the AI rightly recommended escalating the case, but it also said money moved on "within minutes" when it took over
+two hours, and missed that six incoming payments were all just under 10,000.
 
-Test whether it relies on payment format, which may be a quirk of the synthetic data:
+**Where your data goes.** Your payments stay on your computer or server, except when you ask for an AI report: then the
+payments around that alert are sent to the AI service. That is Groq by default (save a free key as `GROQ_API_KEY`). To keep
+everything on your own machine, set `AML_AI_URL` and `AML_AI_MODEL` to a local server that accepts OpenAI-style chat
+requests with tools. That route has been tested only with a stand-in server, not a real local model.
 
-    python src/analyze_baseline.py data/HI-Small_Trans.csv
-    python src/train_gnn.py data/HI-Small_Trans.csv --drop payment_format --name gnn_no_format
-
-## Trying other models
-
-    pip install lightgbm catboost
-    python src/try_models.py data/HI-Small_Trans.csv
-
-Tries several models on the same features and time split. The best is picked by its validation score
-(PR-AUC, higher is better); the test columns are only for reporting.
-
-| Model | Validation | Test | Alerts right | Laundering caught | False alarms |
-|---|---|---|---|---|---|
-| Graph model + LightGBM | 0.515 | 0.470 | 72% | 42% | 184 |
-| Graph model | 0.480 | 0.435 | 65% | 40% | 242 |
-| LightGBM | 0.387 | 0.341 | 52% | 32% | 338 |
-| XGBoost | 0.387 | 0.335 | 45% | 34% | 477 |
-| LightGBM, laundering x10 | 0.366 | 0.318 | 51% | 31% | 348 |
-| CatBoost | 0.364 | 0.317 | 56% | 28% | 245 |
-| CatBoost, laundering x10 | 0.356 | 0.306 | 45% | 32% | 452 |
-| Random forest | 0.328 | 0.294 | 47% | 30% | 391 |
-| Logistic regression | 0.035 | 0.025 | 6% | 5% | 871 |
-
-The winner is the graph model and LightGBM giving their opinions together. Their mix was also chosen on the
-validation period. Each model was trained with one seed. The live engine uses this pair (see "Live scoring"). The saved
-alerts and the reports under test still come from the graph model alone.
-
-## Looking further back
-
-The graph model looks at the 24 hours before each transaction. To try 7 days:
-
-    python src/train_gnn.py data/HI-Small_Trans.csv --window-hours 168 --name gnn_7d
-    python src/compare_models.py
-
-Choose between models by their validation score, not their test score.
-
-## The AI investigator
-
-For each alert, Claude explains why it looks suspicious and drafts a case report for a
-person to approve or reject.
-
-1. `python src/alerts.py data/HI-Small_Trans.csv` scores every transaction with the graph
-   model and writes an evidence pack per alert to `reports/alerts.json`: the transaction,
-   its score, the features, and the sender's and receiver's transactions in the 24 hours
-   before and after it. True labels go to a separate file the investigator never sees.
-2. Sign in to the Claude API: `ant auth login`, or set `ANTHROPIC_API_KEY`.
-3. `python src/investigator.py --limit 5` drafts reports for the 5 highest-scoring alerts
-   into `reports/cases/`. Each call costs money, so start small; alerts that already have
-   a report are skipped.
-
-Each report gives a summary, risk level, recommendation (escalate, close or needs more
-information), the patterns seen, findings with the transaction ids behind them, mitigating
-factors, next steps and a draft narrative. Cited ids that are not in the evidence are
-flagged. The data is synthetic; real customer data would need a data agreement before
-being sent to any outside service.
-
-## The review screen
-
-    streamlit run app/review.py
-
-A person reads each drafted case and approves or rejects it. The screen shows the AI's
-report next to the evidence, with the transactions it cites highlighted, so every claim
-can be checked. A decision needs the reviewer's name and a reason, approving needs two checks ticked, and the narrative can
-be edited first. Every decision is kept, in the case's history and in
-`reports/cases/_decisions.jsonl`, so changing one later never erases the earlier one.
-The true labels are never shown: reviewers judge the evidence, not the answer key.
-
-Alerts that share an account within 24 hours are shown as one case per ring, with a picture of
-how the money moved. A decision covers the report being read plus any linked alerts the reviewer
-picks, and each of those gets its own entry in the decision log.
+**Before others can reach it:** only your own computer can by default. If you change that with `--host`, put it behind
+HTTPS and set your own `AML_API_KEY`. There is one key for everyone, no user accounts and no request limits.
 
 ## The MCP server
 
-Lets Claude, or any other app that supports MCP, investigate the alerts itself.
+It lets an AI app look through your alerts itself. For Claude Code, from the project folder, after loading your data:
 
-1. `pip install -r requirements.txt`
-2. `python src/ledger.py data/HI-Small_Trans.csv` builds `data/ledger.db` once (about 500 MB,
-   under a minute or two). The laundering labels are never copied into it.
-3. Connect it to Claude Code, from the project folder:
+    claude mcp add payments -- python aml.py mcp
 
-       claude mcp add aml -- .venv\Scripts\python.exe src\mcp_server.py
+Then ask something like *"Where did the money in PAY-1292 go?"* Every tool only reads, and what it reads is sent to the AI
+app you use.
 
-| Tool | What it does |
-|---|---|
-| `list_alerts` | Lists the model's alerts, highest score first |
-| `get_evidence` | Gets one alert's evidence pack |
-| `related_alerts` | Finds alerts that share an account within 24 hours |
-| `account_activity` | Lists an account's transactions |
-| `account_summary` | Shows who an account pays and is paid by, and the largest payments |
-| `trace_money` | Follows money forward or backward, up to 5 steps |
-| `check_report` | Checks that every transaction id and amount in a report is real |
+## Try the live demo
 
-Every tool only reads. There is no tool to approve or close a case, because a person does
-that. `trace_money` links payments by timing and amount, which is a lead, not proof.
+This shows the whole flow on synthetic data, with models that find the alerts. There is no data to download and no training.
 
-## Version B: the AI looks things up
+    python run_demo.py
 
-`investigator.py` (version A) reads one evidence pack and writes one report. `agent.py`
-(version B) starts from the same pack, instructions and AI model, then chooses up to 6 lookups
-in the ledger, writes the report, and gets one chance to fix any id or amount it was never shown.
+The first run installs what it needs into its own folder, which takes a few minutes. Then the live screen opens in
+your browser: press **Start**, wait about 20 seconds, and press **Open the biggest case**.
 
-    python src/agent.py --ids reports/eval_ids.txt --limit 1
-    python src/compare_versions.py
+**To use the AI investigator** (optional), get a free key from [console.groq.com](https://console.groq.com), save it, and
+start the demo again from a new window:
 
-Reports go to `reports/cases_b/`. Progress is saved after every step, so when the free daily
-quota runs out, run the same command again later. `compare_versions.py` scores both versions on
-the alerts they have both done.
+    setx GROQ_API_KEY "your key"          (Windows)
+    export GROQ_API_KEY="your key"        (Mac or Linux)
 
-## Live scoring (a real-time simulation)
+Never put the key in a file that you share.
 
-`src/live.py` scores payments one at a time as they arrive, using only earlier payments. There is no
-real bank feed: it replays the test period of IBM's synthetic data as if it were happening now.
+## How the live demo works
 
-```
-python src/team.py data/HI-Small_Trans.csv
-python src/live.py replay
-```
+1. **Score.** Two models rate each payment using only what happened before it: a graph neural network that looks at who
+   paid whom, and LightGBM, which looks at the payment's own details.
+2. **Link.** Alerts that share an account within 24 hours become one case, with a map of the money.
+3. **Investigate.** An AI chooses up to 6 lookups in the payment records and drafts a report. Code then checks
+   that every payment id and amount in the report was in the evidence.
+4. **Decide.** A person escalates, asks for more information or closes the case, with a reason. The AI can't decide.
 
-`team.py` is needed once, after training: it sets up the graph model and LightGBM to decide together. To use
-the graph model alone, run `live.py prepare data/HI-Small_Trans.csv` once and add `--name gnn` to `replay`. `replay` runs 5 minutes of payments every second; change that with
-`--speed` (60 = one minute a second, 0 = as fast as possible). Press Ctrl+C to stop. It writes to `reports/live/`
-only, so it doesn't touch the alerts or reports under review.
+## Results of the detection models
 
-**On screen:** run `streamlit run app/review.py`, open **Live** in the menu and press **Start**. It shows payments
-arriving, the cases they form and a money map that grows. You can record a decision (saved to
-`reports/live/decisions.jsonl`) and type in your own payment to see its score. The AI investigator is not connected
-to this screen yet.
+These are for the demo's models on IBM's synthetic data. They say nothing about how well it works on yours.
 
-Check: replaying the whole test period (1,015,751 payments) raised the same alerts as scoring the whole file at
-once, for the pair (661 alerts) and for the graph model alone (697 alerts).
+Tested on the newest 20% of the data: 1,015,751 payments, 1,143 of them laundering. Models learned only from older payments,
+and the best one was picked on a separate validation period.
 
-## Results and Power BI
+| Model | PR-AUC | Alerts that were right | Laundering caught | False alarms |
+|---|---|---|---|---|
+| **Graph model + LightGBM (used here)** | **0.470** | **72%** | **42%** | **184** |
+| Graph model alone | 0.435 | 65% | 40% | 242 |
+| LightGBM alone | 0.341 | 52% | 32% | 338 |
+| XGBoost, the starting point | 0.335 | 45% | 34% | 477 |
 
-The review screen has a second page, **Model performance**, which compares the two models and,
-once version B has done every test case, the two AI investigators. It uses the true answers, so
-finish reviewing before you open it.
+PR-AUC measures how well a model finds rare cases; random guessing would score about 0.001. Replaying the whole test
+period one payment at a time raises exactly the same 661 alerts as scoring it all at once.
 
-    python src/results.py
+A test of whether the AI's lookups make its reports better is still running, so there is no result to report yet.
 
-writes the same results to `reports/powerbi/` as CSV files for Power BI: `models`,
-`review_budget`, `payment_types` and `alerts` (one row per alert, with its case and outcome).
-Amounts are in different currencies, so don't add them together.
+## What it can't do
 
-## Roadmap
+- **It misses 58% of the laundering.** It caught none of the 144 laundering payments that were not sent by ACH.
+- **It learned from synthetic data.** It would need training on a bank's own data before any real use, along with
+  security, privacy and legal checks.
+- **An alert is a lead, not proof,** and the score is a ranking, not a probability.
+- Each model was trained with one random seed, so small differences could change if they were trained again.
 
-1. XGBoost baseline
-2. Graph neural network
-3. Investigator agent, then a small review screen
-4. Test the agent's reports
-5. Federated learning across banks
+## More
+
+- [How each part works, and how to train it yourself](docs/DETAILS.md)
+- [The MCP server for the IBM data](docs/DETAILS.md#the-mcp-server)
+- [Where the demo data comes from, and its licence](demo/README.md)
+
+This is a learning project, not a compliance product. The code is under the [MIT licence](LICENSE); the demo data has
+[its own](demo/README.md).

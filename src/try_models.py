@@ -19,10 +19,10 @@ from sklearn.metrics import average_precision_score
 
 from data import drop_thin_tail, load, time_split
 from features import build
+from partner import CATS, mix
 from train_baseline import best_f1_threshold, evaluate
 
 ROOT = Path(__file__).resolve().parent.parent
-CATS = ["payment_format", "payment_currency"]
 SEED = 42
 
 
@@ -110,16 +110,6 @@ def saved_graph(df, X, train, reports, device):
     model = NeighbourhoodGNN(num.shape[1], pre.cat_sizes).to(device)
     model.load_state_dict(torch.load(reports / "gnn_model.pt", map_location=device))
     return lambda rows: predict(model, graph, rows, 4096)
-
-
-def logit(p):
-    p = np.clip(np.asarray(p, "float64"), 1e-7, 1 - 1e-7)
-    return np.log(p / (1 - p))
-
-
-def mix(a, b, w):
-    """Two models' opinions together: w of the first, the rest of the second."""
-    return 1 / (1 + np.exp(-(w * logit(a) + (1 - w) * logit(b))))
 
 
 def gap_range(y, a, b, rounds=200):

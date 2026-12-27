@@ -1,0 +1,5 @@
+Payment ID,Score,Reason
+PAY-1276,0.71,Large payment to a new account
+PAY-1292,0.93,Money moved on within hours
+PAY-1301,0.88,Money returned to an earlier sender
+PAY-1106,0.55,One account paid many in a minute

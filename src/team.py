@@ -16,26 +16,9 @@ from data import drop_thin_tail, load, time_split
 from features import build
 from graph import Preprocessor
 from ledger import ROOT, TIME
+from partner import mix
 from train_baseline import best_f1_threshold, evaluate
-from try_models import CATS, fit_lightgbm, mix, saved_graph
-
-
-class Partner:
-    """LightGBM's half of the team: takes the features and the graph model's scores, returns the team's."""
-
-    def __init__(self, path, graph_weight):
-        try:
-            import lightgbm as lgb
-        except ImportError:
-            raise SystemExit("LightGBM is not installed. Run: pip install lightgbm") from None
-        self.model = lgb.Booster(model_str=Path(path).read_text())
-        self.names, self.weight = self.model.feature_name(), graph_weight
-
-    def __call__(self, X, graph_scores):
-        X = X[self.names].copy()
-        for c in X.columns:  # the same types as in training
-            X[c] = X[c].astype("category" if c in CATS else "float32")
-        return mix(graph_scores, self.model.predict(X), self.weight)
+from try_models import fit_lightgbm, saved_graph
 
 
 def main(argv=None):

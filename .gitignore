@@ -2,6 +2,7 @@ data/*
 !data/.gitkeep
 reports/
 .venv/
+.venv-demo/
 __pycache__/
 .pytest_cache/
 
