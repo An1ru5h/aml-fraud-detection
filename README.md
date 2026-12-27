@@ -58,6 +58,30 @@ Test whether it relies on payment format, which may be a quirk of the synthetic 
     python src/analyze_baseline.py data/HI-Small_Trans.csv
     python src/train_gnn.py data/HI-Small_Trans.csv --drop payment_format --name gnn_no_format
 
+## Trying other models
+
+    pip install lightgbm catboost
+    python src/try_models.py data/HI-Small_Trans.csv
+
+Tries several models on the same features and time split. The best is picked by its validation score
+(PR-AUC, higher is better); the test columns are only for reporting.
+
+| Model | Validation | Test | Alerts right | Laundering caught | False alarms |
+|---|---|---|---|---|---|
+| Graph model + LightGBM | 0.515 | 0.470 | 72% | 42% | 184 |
+| Graph model | 0.480 | 0.435 | 65% | 40% | 242 |
+| LightGBM | 0.387 | 0.341 | 52% | 32% | 338 |
+| XGBoost | 0.387 | 0.335 | 45% | 34% | 477 |
+| LightGBM, laundering x10 | 0.366 | 0.318 | 51% | 31% | 348 |
+| CatBoost | 0.364 | 0.317 | 56% | 28% | 245 |
+| CatBoost, laundering x10 | 0.356 | 0.306 | 45% | 32% | 452 |
+| Random forest | 0.328 | 0.294 | 47% | 30% | 391 |
+| Logistic regression | 0.035 | 0.025 | 6% | 5% | 871 |
+
+The winner is the graph model and LightGBM giving their opinions together. Their mix was also chosen on the
+validation period. Each model was trained with one seed. The live engine uses this pair (see "Live scoring"). The saved
+alerts and the reports under test still come from the graph model alone.
+
 ## Looking further back
 
 The graph model looks at the 24 hours before each transaction. To try 7 days:
@@ -138,6 +162,29 @@ in the ledger, writes the report, and gets one chance to fix any id or amount it
 Reports go to `reports/cases_b/`. Progress is saved after every step, so when the free daily
 quota runs out, run the same command again later. `compare_versions.py` scores both versions on
 the alerts they have both done.
+
+## Live scoring (a real-time simulation)
+
+`src/live.py` scores payments one at a time as they arrive, using only earlier payments. There is no
+real bank feed: it replays the test period of IBM's synthetic data as if it were happening now.
+
+```
+python src/team.py data/HI-Small_Trans.csv
+python src/live.py replay
+```
+
+`team.py` is needed once, after training: it sets up the graph model and LightGBM to decide together. To use
+the graph model alone, run `live.py prepare data/HI-Small_Trans.csv` once and add `--name gnn` to `replay`. `replay` runs 5 minutes of payments every second; change that with
+`--speed` (60 = one minute a second, 0 = as fast as possible). Press Ctrl+C to stop. It writes to `reports/live/`
+only, so it doesn't touch the alerts or reports under review.
+
+**On screen:** run `streamlit run app/review.py`, open **Live** in the menu and press **Start**. It shows payments
+arriving, the cases they form and a money map that grows. You can record a decision (saved to
+`reports/live/decisions.jsonl`) and type in your own payment to see its score. The AI investigator is not connected
+to this screen yet.
+
+Check: replaying the whole test period (1,015,751 payments) raised the same alerts as scoring the whole file at
+once, for the pair (661 alerts) and for the graph model alone (697 alerts).
 
 ## Results and Power BI
 
