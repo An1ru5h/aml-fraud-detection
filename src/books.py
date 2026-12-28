@@ -176,12 +176,13 @@ class Books(Ledger):
             return walk(data)
 
     # ---------- alerts and cases ----------
-    def packs(self):
-        """Every alert, best score first, in the light form that grouping needs."""
+    def packs(self, newest=False):
+        """Every alert, best score first or newest first, in the light form that grouping needs."""
         with self._open() as con:
-            rows = con.execute("""SELECT tx.*, s.name AS s_name, r.name AS r_name, alert.score, alert.reason FROM alert JOIN tx USING (id)
+            order = "tx.t DESC, tx.id DESC" if newest else "alert.score IS NULL, alert.score DESC, tx.t, tx.id"
+            rows = con.execute(f"""SELECT tx.*, s.name AS s_name, r.name AS r_name, alert.score, alert.reason FROM alert JOIN tx USING (id)
                                   JOIN account s ON s.id = tx.sender JOIN account r ON r.id = tx.receiver
-                                  ORDER BY alert.score IS NULL, alert.score DESC, tx.t, tx.id""").fetchall()
+                                  ORDER BY {order}""").fetchall()
         out = []
         for x in rows:
             tx = {"id": f"T{x['id']}", "time": self._time(x["t"]), "from": x["s_name"], "to": x["r_name"],
@@ -198,6 +199,15 @@ class Books(Ledger):
             raise LookupError("that payment has no alert")
         group = next(g for g in group_alerts(list(packs.values()), hours) if alert_id in g)
         return [{**packs[a]["transaction"], "score": packs[a]["score"], "reason": packs[a]["reason"]} for a in group]
+
+    def latest(self, limit=20):
+        """The newest payments, whether or not they have an alert."""
+        with self._open() as con:
+            also = {x["id"] for x in con.execute("SELECT id FROM alert")}
+            total, last = con.execute("SELECT COUNT(*), MAX(t) FROM tx").fetchone()
+            rows = con.execute("SELECT * FROM tx ORDER BY t DESC, id DESC LIMIT ?", (max(1, min(limit, 100)),)).fetchall()
+            return {"payments_stored": total, "records_end": self._time(last) if total else None,
+                    "payments": [{**self._show(con, r), "has_alert": r["id"] in also} for r in rows]}
 
     def evidence(self, alert_id):
         """What happened around an alert: both accounts' payments in the 24 hours before and after, and in the same minute."""

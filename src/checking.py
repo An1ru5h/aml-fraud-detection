@@ -39,10 +39,11 @@ class Fact:
 
 
 class Case:
-    """What a check can use: the alert, and any account's payments up to 7 days before and after it."""
+    """What a check can use: the alert, and any account's payments up to 7 days before and after it. With live=True there is
+    no "after": only what was known in the alert's own minute."""
 
-    def __init__(self, books, alert_id, days=7):
-        self.books, self.days = books, days
+    def __init__(self, books, alert_id, days=7, live=False):
+        self.books, self.days, self.live = books, days, live
         with books._open() as con:
             row = books._row(con, alert_id)
             self._alerts = {r["id"] for r in con.execute("SELECT id FROM alert")}
@@ -62,7 +63,7 @@ class Case:
                 a = self.books._account(con, account)
                 rows = con.execute("SELECT * FROM (SELECT * FROM tx WHERE (sender = ? OR receiver = ?) AND t BETWEEN ? AND ? "
                                    "ORDER BY ABS(t - ?), id LIMIT ?) ORDER BY t, id",
-                                   (a, a, t - self.days * 1440, t + self.days * 1440, t, MOST)).fetchall()
+                                   (a, a, t - self.days * 1440, t + (0 if self.live else self.days * 1440), t, MOST)).fetchall()
                 self._seen[account] = [self._payment(con, r) for r in rows]
         return self._seen[account]
 
@@ -104,9 +105,9 @@ def load(folders=None):
     return found
 
 
-def run(books, alert_id, checks=None):
+def run(books, alert_id, checks=None, live=False):
     """All facts about an alert, and which checks failed. One broken check never stops the others."""
-    case, facts, failed = Case(books, alert_id), [], []
+    case, facts, failed = Case(books, alert_id, live=live), [], []
     for name, check in load() if checks is None else checks:
         try:
             for f in check(case) or []:

@@ -11,14 +11,15 @@ money are involved.
 | You want to | Use |
 |---|---|
 | Investigate alerts from your own system | [Your own data](#use-it-on-your-own-data) |
+| Check payments as they arrive | [Live use](#live-use) |
 | Build it into your app | [The API](#the-api) |
 | Ask Claude or another AI app about your alerts | [The MCP server](#the-mcp-server) |
 | See it working in a few minutes | [The live demo](#try-the-live-demo) |
 
 ## Use it on your own data
 
-You need Python 3.10 or newer, a CSV of payments, and a CSV of the ones your system flagged. **This tool investigates
-alerts; it doesn't find them in your data.** To try it first, use the invented files in `examples/`:
+You need Python 3.10 or newer, a CSV of payments, and, if you have one, a CSV of the ones your system flagged. To try it
+first, use the invented files in `examples/`:
 
     git clone https://github.com/An1ru5h/aml-fraud-detection.git
     cd aml-fraud-detection
@@ -34,10 +35,33 @@ column it used for what. If yours are different, say so:
 It stops instead of guessing when something is unclear, such as whether 03/04/2026 is in March or April. Times are kept
 to the minute.
 
-See the facts about one alert, or ask the AI for a report:
+See the facts about one payment, or ask the AI for a report:
 
     python aml.py checks PAY-1292
     python aml.py investigate PAY-1292
+
+## Live use
+
+**From files.** Watch a folder, and let your system save its payment exports there. New files, and files that grow, are read
+within seconds:
+
+    python aml.py watch C:\bank-exports --currency AUD --dates day-first
+
+**From your app.** Send each payment to the API as it happens:
+
+    python aml.py serve --find-alerts
+
+Either way, every new payment goes through the checks, and an alert is raised when one completes a suspicious pattern. The AI
+is not asked until you ask it.
+
+**Alerts found this way are simple leads.** In a test on 1.5 million of IBM's synthetic payments, the checks flagged only 4%
+of the laundering payments, and 0.6% of a sample of normal ones. They find plain patterns, such as money going in a circle within a day. They don't replace a bank's own detection
+system. If you have one, send its alerts too. The trained model in this project does better on IBM's data, but it isn't used here,
+because it has only ever seen synthetic payments.
+
+**What it can't read:** each payment needs a sender and a receiver, so a personal bank statement, with one account and plus or minus
+amounts, won't load. It doesn't connect to banks by itself. Only load records you are allowed to use, and remember that asking an AI
+sends the payments it looks at to that AI's company.
 
 ## How an investigation works
 
@@ -66,7 +90,7 @@ paste your key, which `python aml.py key` shows. It is made once and kept in `da
 | `POST /v1/payments` | Add payments. Sending one twice is safe |
 | `POST /v1/alerts` | Flag a payment, and get the case it belongs to |
 | `GET /v1/alerts/{id}/case` | The linked alerts and accounts |
-| `GET /v1/alerts/{id}/checks` | Exact facts about the alert, worked out by code |
+| `GET /v1/payments/{id}/checks` | Exact facts about any payment, worked out by code |
 | `GET /v1/alerts/{id}/evidence` | What both accounts did in the 24 hours before and after |
 | `GET /v1/payments/{id}/trail` | Where the money may have gone, or come from |
 | `GET /v1/accounts?account=...` | Who an account pays and is paid by |
@@ -94,7 +118,8 @@ It lets an AI app look through your alerts itself. For Claude Code, from the pro
 
     claude mcp add payments -- python aml.py mcp
 
-Then ask something like *"Where did the money in PAY-1292 go?"* Every tool only reads, and what it reads is sent to the AI
+Then ask *"Check my payments. Is there anything I should look at?"*, or pick `check_my_payments` from the `/` menu. It reads your
+records fresh each time, so it also sees payments that arrived a moment ago. If it can't connect, use full paths to Python and to `aml.py`. Every tool only reads, and what it reads is sent to the AI
 app you use.
 
 ## Try the live demo

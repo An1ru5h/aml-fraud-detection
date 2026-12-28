@@ -43,7 +43,7 @@ class Alert(BaseModel):
     reason: Optional[str] = Field(None, examples=["Large payment to a new account"])
 
 
-def create(books, key, investigate=None):
+def create(books, key, investigate=None, find_alerts=False):
     """`investigate(books, alert_id)` can be swapped in tests, so they never call a real AI."""
     import own_ai
     work, ai_ready = queue.Queue(), (own_ai.ready if investigate is None else lambda: True)
@@ -54,11 +54,26 @@ def create(books, key, investigate=None):
         while (alert_id := work.get()) is not None:
             investigate(books, alert_id)
 
+    new = threading.Event()
+
+    def finder():
+        import watch
+        while True:
+            new.wait()
+            new.clear()
+            try:
+                watch.scan(books)
+            except Exception as e:  # tried again when the next payments come
+                print(f"looking for alerts: {type(e).__name__}: {e}")
+
     @asynccontextmanager
     async def life(app):
         books.stop_unfinished_jobs()
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
+        if find_alerts:
+            threading.Thread(target=finder, daemon=True).start()
+            new.set()
         yield
         work.put(None)
 
@@ -97,8 +112,11 @@ def create(books, key, investigate=None):
 
     @app.post("/v1/payments", status_code=201, tags=["1. Send"], **v1)
     def add_payments(body: Payments):
-        """Add payments, all or none. Sending the same payment twice is safe."""
-        return books.add_payments([p.model_dump() for p in body.payments])
+        """Add payments, all or none. Sending the same payment twice is safe. If the server was started with --find-alerts,
+        they are then checked, and any alerts show up in GET /v1/alerts a moment later."""
+        done = books.add_payments([p.model_dump() for p in body.payments])
+        new.set()
+        return done
 
     @app.post("/v1/alerts", status_code=201, tags=["1. Send"], **v1)
     def add_alert(body: Alert):
@@ -107,9 +125,9 @@ def create(books, key, investigate=None):
         return linked(body.payment_id, 24)
 
     @app.get("/v1/alerts", tags=["2. Investigate"], **v1)
-    def list_alerts(limit: int = Query(20, ge=1, le=200), skip: int = Query(0, ge=0)):
-        """Your alerts, highest score first."""
-        packs = books.packs()
+    def list_alerts(limit: int = Query(20, ge=1, le=200), skip: int = Query(0, ge=0), newest: bool = False):
+        """Your alerts, highest score first, or newest first."""
+        packs = books.packs(newest)
         return books.outside({"total": len(packs), "alerts": [{**p["transaction"], "score": p["score"], "reason": p["reason"]} for p in packs[skip:skip + limit]]})
 
     @app.get("/v1/alerts/{payment_id}/case", tags=["2. Investigate"], **v1)
@@ -122,12 +140,10 @@ def create(books, key, investigate=None):
         """Both accounts' payments in the 24 hours before and after the alert, and in the same minute."""
         return books.outside(books.evidence(books.inside(payment_id)))
 
-    @app.get("/v1/alerts/{payment_id}/checks", tags=["2. Investigate"], **v1)
+    @app.get("/v1/payments/{payment_id}/checks", tags=["2. Investigate"], **v1)
     def checks(payment_id: str):
         """Facts worked out by the small checks in checks/, each with the payments that show it. No AI."""
-        alert_id = books.inside(payment_id)
-        books.evidence(alert_id)
-        return books.outside(checking.run(books, alert_id))
+        return books.outside(checking.run(books, books.inside(payment_id)))
 
     @app.get("/v1/payments/{payment_id}/trail", tags=["2. Investigate"], **v1)
     def trail(payment_id: str, direction: Literal["forward", "backward"] = "forward", hours: int = Query(24, ge=1, le=168),

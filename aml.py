@@ -1,7 +1,8 @@
 """Investigate your own payment alerts.
 
   python aml.py load payments.csv --alerts alerts.csv     read your files (try it with examples/)
-  python aml.py checks PAY-1292                           facts about one alert, worked out by code; no AI
+  python aml.py watch FOLDER                              live: read new payment files as they arrive, and raise alerts
+  python aml.py checks PAY-1292                           facts about any payment, worked out by code; no AI
   python aml.py investigate PAY-1292                      an AI report on one alert
   python aml.py serve                                     start the API on this computer
   python aml.py key                                       show the API key
@@ -68,14 +69,20 @@ def main(argv=None):
     load = sub.add_parser("load", help="read payments and alerts from CSV files")
     load.add_argument("payments")
     load.add_argument("--alerts", help="CSV with one row per flagged payment")
-    load.add_argument("--columns", help='which column is which, like "sender=From Acct,amount=Total"')
     load.add_argument("--alert-columns", help='like "payment_id=Txn,score=Risk"')
-    load.add_argument("--currency", help="if the file has no currency column")
-    load.add_argument("--dates", choices=["day-first", "month-first"], help="how dates like 03/04/2026 are written")
+    load.add_argument("--find-alerts", action="store_true", help="look for alerts with the checks, as well as any you give")
+    live = sub.add_parser("watch", help="read new CSV files in a folder as they arrive, and raise alerts")
+    live.add_argument("folder")
+    live.add_argument("--every", type=float, default=5, help="seconds between looks")
+    for p in (load, live):
+        p.add_argument("--columns", help='which column is which, like "sender=From Acct,amount=Total"')
+        p.add_argument("--currency", help="if the file has no currency column")
+        p.add_argument("--dates", choices=["day-first", "month-first"], help="how dates like 03/04/2026 are written")
     serve = sub.add_parser("serve", help="start the API")
     serve.add_argument("--host", default="127.0.0.1", help="127.0.0.1 (the default) means only this computer can reach it")
     serve.add_argument("--port", type=int, default=8000)
-    for name, what in (("checks", "facts about one alert, without AI"), ("investigate", "an AI report on one alert")):
+    serve.add_argument("--find-alerts", action="store_true", help="check every payment that comes in, and raise alerts")
+    for name, what in (("checks", "facts about any payment, without AI"), ("investigate", "an AI report on one alert")):
         one = sub.add_parser(name, help=what)
         one.add_argument("payment_id")
         if name == "investigate":
@@ -103,20 +110,30 @@ def main(argv=None):
             for w in warnings:
                 print("Note:", w)
             print(f"Stored {done['added']:,} payments ({done['already_stored']:,} were already there) and {len(flagged):,} alerts in {args.books}")
-            if not flagged:
-                print("No alerts yet. This tool investigates alerts; it doesn't find them. Add some with --alerts or through the API.")
+            if args.find_alerts or not books.packs():
+                import watch
+                print("Checking the payments for alerts. Allow about a minute for every 10,000.", flush=True)
+                found = watch.scan(books)
+                print(f"The checks raised {len(found):,} alert(s). They only know simple patterns, so no alert doesn't mean no risk.")
+                print(watch.describe(books, found[:10]))
+        elif args.command == "watch":
+            import watch
+            try:
+                watch.watch(Books(args.books, create=True), args.folder, max(1, args.every), lambda x: print(x, flush=True),
+                            columns=pairs(args.columns), currency=args.currency, dates=args.dates)
+            except KeyboardInterrupt:
+                print("Stopped.")
         elif args.command == "serve":
             import uvicorn
             from api import create
             key = api_key(args.books)
             print("API key: the same one every time. To see it, run: python aml.py key")
             print(f"Try it in your browser: http://{args.host}:{args.port}/docs", flush=True)
-            uvicorn.run(create(Books(args.books, create=True), key), host=args.host, port=args.port, log_level="warning")
+            uvicorn.run(create(Books(args.books, create=True), key, find_alerts=args.find_alerts), host=args.host, port=args.port, log_level="warning")
         elif args.command == "checks":
             import checking
             books = Books(args.books)
             alert_id = books.inside(args.payment_id)
-            books.evidence(alert_id)
             r = books.outside(checking.run(books, alert_id))
             for f in r["facts"]:
                 print(f"- [{f['points_to']}] {f['fact']} ({', '.join(f['payments'][:9])}{', ...' if len(f['payments']) > 9 else ''})")
