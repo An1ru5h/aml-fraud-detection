@@ -34,6 +34,28 @@ column it used for what. If yours are different, say so:
 It stops instead of guessing when something is unclear, such as whether 03/04/2026 is in March or April. Times are kept
 to the minute.
 
+See the facts about one alert, or ask the AI for a report:
+
+    python aml.py checks PAY-1292
+    python aml.py investigate PAY-1292
+
+## How an investigation works
+
+An alert needs seven jobs done. Only two of them use AI, because code is exact, free and easy to test.
+
+| Job | Done by |
+|---|---|
+| Link the alert to related ones | Code |
+| Examine the payments: time gaps, totals, amounts just under a limit | Code, in [`checks/`](checks) |
+| Follow the money, and spot it coming back | Code, in [`checks/`](checks) |
+| Look for innocent explanations, such as a payroll | Code, in [`checks/`](checks) |
+| Look things up and write the report | **AI** |
+| Look for mistakes in the report | Code for ids and amounts, then a **second AI step** for the claims |
+| Decide | A person |
+
+**Add your own check.** Each one is a small Python file that states a fact and the payments that show it. Copy one, change it, and the
+AI, the API and the MCP server all use it. [CONTRIBUTING.md](CONTRIBUTING.md) shows how.
+
 ## The API
 
 `python aml.py serve` prints a link to a page where you can try every request in your browser. Click **Authorize** there and
@@ -44,6 +66,7 @@ paste your key, which `python aml.py key` shows. It is made once and kept in `da
 | `POST /v1/payments` | Add payments. Sending one twice is safe |
 | `POST /v1/alerts` | Flag a payment, and get the case it belongs to |
 | `GET /v1/alerts/{id}/case` | The linked alerts and accounts |
+| `GET /v1/alerts/{id}/checks` | Exact facts about the alert, worked out by code |
 | `GET /v1/alerts/{id}/evidence` | What both accounts did in the 24 hours before and after |
 | `GET /v1/payments/{id}/trail` | Where the money may have gone, or come from |
 | `GET /v1/accounts?account=...` | Who an account pays and is paid by |
@@ -53,9 +76,9 @@ paste your key, which `python aml.py key` shows. It is made once and kept in `da
 
 No request approves or closes a case.
 
-**Read every report critically.** The code check covers payment ids and amounts, not times or reasoning. In a real run on the
-example files, the AI rightly recommended escalating the case, but it also said money moved on "within minutes" when it took over
-two hours, and missed that six incoming payments were all just under 10,000.
+**Read every report critically.** In the first real run on the example files, the AI rightly recommended escalating the case, but it
+said money moved on "within minutes" when it took over two hours, and missed that six incoming payments were all just under 10,000.
+The checks and the second AI step were added because of that. They make such mistakes less likely, not impossible.
 
 **Where your data goes.** Your payments stay on your computer or server, except when you ask for an AI report: then the
 payments around that alert are sent to the AI service. That is Groq by default (save a free key as `GROQ_API_KEY`). To keep

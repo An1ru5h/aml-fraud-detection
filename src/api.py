@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
+import checking
 from books import Conflict
 
 
@@ -121,6 +122,13 @@ def create(books, key, investigate=None):
         """Both accounts' payments in the 24 hours before and after the alert, and in the same minute."""
         return books.outside(books.evidence(books.inside(payment_id)))
 
+    @app.get("/v1/alerts/{payment_id}/checks", tags=["2. Investigate"], **v1)
+    def checks(payment_id: str):
+        """Facts worked out by the small checks in checks/, each with the payments that show it. No AI."""
+        alert_id = books.inside(payment_id)
+        books.evidence(alert_id)
+        return books.outside(checking.run(books, alert_id))
+
     @app.get("/v1/payments/{payment_id}/trail", tags=["2. Investigate"], **v1)
     def trail(payment_id: str, direction: Literal["forward", "backward"] = "forward", hours: int = Query(24, ge=1, le=168),
               steps: int = Query(3, ge=1, le=5)):
@@ -142,7 +150,8 @@ def create(books, key, investigate=None):
         out = {"status": job["state"], "message": job["message"], "updated": job["updated"]}
         if job["result"]:
             r = json.loads(job["result"])
-            out |= {"report": r["report"], "unverified": {k: v for k, v in r["self_check"]["final"].items() if v}, "lookups": r["lookups"], "model": r["model"],
+            out |= {"report": r["report"], "unverified": {k: v for k, v in r["self_check"]["final"].items() if v}, "review": r.get("review"), "checks": r.get("checks"),
+                    "lookups": r["lookups"], "model": r["model"],
                     "note": "A draft written by AI. A person must check it and make the decision."}
         return books.outside(out)
 

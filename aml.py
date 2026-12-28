@@ -1,6 +1,8 @@
 """Investigate your own payment alerts.
 
   python aml.py load payments.csv --alerts alerts.csv     read your files (try it with examples/)
+  python aml.py checks PAY-1292                           facts about one alert, worked out by code; no AI
+  python aml.py investigate PAY-1292                      an AI report on one alert
   python aml.py serve                                     start the API on this computer
   python aml.py key                                       show the API key
   python aml.py check-ai                                  see whether the AI service can be reached
@@ -40,6 +42,24 @@ def api_key(books):
     return file.read_text().strip()
 
 
+def show(r):
+    """One finished investigation as text."""
+    report, review = r["report"], r["review"]
+    out = [f"\nAI recommendation: {report['recommendation'].replace('_', ' ')} ({report['risk_level']} risk)", "", report["summary"], "", "Findings"]
+    out += [f"- {f['finding']} [{', '.join(f['transaction_ids'])}]" for f in report["evidence"]]
+    out += ["", "Against", *(f"- {m}" for m in report["mitigating_factors"] or ["None given."]), "", "Next steps", *(f"- {m}" for m in report["next_steps"])]
+    left = [x for v in r["self_check"]["final"].values() for x in v]
+    out += ["", "Code check: " + (f"not in the evidence or rounded: {', '.join(left)}" if left else "every payment id and amount was in the evidence.")]
+    if not review["done"]:
+        out += ["Second look: it could not be completed."]
+    elif review["problems"]:
+        out += [f"Second look: {len(review['problems'])} problem(s) found; the report was {'rewritten' if review['rewritten'] else 'NOT changed'}."]
+        out += [f"- {p['claim']}: {p['why']}" for p in review["problems"]]
+    else:
+        out += ["Second look: no problems found."]
+    return "\n".join(out + ["", "This is a draft. Read it critically; the decision is yours."])
+
+
 def main(argv=None):
     from books import BOOKS, Books
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -55,6 +75,11 @@ def main(argv=None):
     serve = sub.add_parser("serve", help="start the API")
     serve.add_argument("--host", default="127.0.0.1", help="127.0.0.1 (the default) means only this computer can reach it")
     serve.add_argument("--port", type=int, default=8000)
+    for name, what in (("checks", "facts about one alert, without AI"), ("investigate", "an AI report on one alert")):
+        one = sub.add_parser(name, help=what)
+        one.add_argument("payment_id")
+        if name == "investigate":
+            one.add_argument("--again", action="store_true", help="start over instead of showing the report that is already there")
     sub.add_parser("key", help="show the API key")
     sub.add_parser("check-ai", help="see whether the AI service can be reached")
     sub.add_parser("mcp", help="start the MCP server")
@@ -87,6 +112,36 @@ def main(argv=None):
             print("API key: the same one every time. To see it, run: python aml.py key")
             print(f"Try it in your browser: http://{args.host}:{args.port}/docs", flush=True)
             uvicorn.run(create(Books(args.books, create=True), key), host=args.host, port=args.port, log_level="warning")
+        elif args.command == "checks":
+            import checking
+            books = Books(args.books)
+            alert_id = books.inside(args.payment_id)
+            books.evidence(alert_id)
+            r = books.outside(checking.run(books, alert_id))
+            for f in r["facts"]:
+                print(f"- [{f['points_to']}] {f['fact']} ({', '.join(f['payments'][:9])}{', ...' if len(f['payments']) > 9 else ''})")
+            for f in r["failed"]:
+                print(f"! {f['check']} did not run: {f['error']}")
+        elif args.command == "investigate":
+            import json
+            import own_ai
+            books = Books(args.books)
+            alert_id = books.inside(args.payment_id)
+            books.evidence(alert_id)
+            job = books.job(alert_id)
+            if job and job["state"] == "done" and ("review" not in json.loads(job["result"]) or args.again):
+                job = None  # asked to start over, or a report from before the second look existed
+            if not job or job["state"] != "done":
+                if not own_ai.ready():
+                    raise ValueError("no AI key was found. Save a Groq key as GROQ_API_KEY first")
+                if not job:
+                    books.save_job(alert_id, "queued")
+                print("The payments around this alert are being sent to the AI service. This takes a few minutes.", flush=True)
+                own_ai.investigate(books, alert_id)
+                job = books.job(alert_id)
+            if job["state"] != "done":
+                raise ValueError(job["message"])
+            print(show(books.outside(json.loads(job["result"]))))
         elif args.command == "check-ai":
             import own_ai
             works, message = own_ai.check()

@@ -120,8 +120,11 @@ def test_names_cannot_pose_as_ids_or_evidence(tmp_path):
 
 
 # ---------- the AI ----------
+SOUND = json.dumps({"problems": []})
+
+
 def post(replies, sent):
-    replies = iter(replies)
+    replies = iter([*replies, reply(SOUND)])
 
     def send(url, body, headers):
         sent.append((url, body))
