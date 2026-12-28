@@ -80,8 +80,9 @@ def main(argv=None):
     with open(small, "rb") as a, gzip.GzipFile(out / "ledger.db.gz", "wb", 9, mtime=0) as b:
         shutil.copyfileobj(a, b)
     os.remove(small)
-    for name in ("gnn_model.pt", "team_lightgbm.txt", "team_live.json"):
-        shutil.copyfile(reports / name, out / name)
+    shutil.copyfile(reports / f"{setup['graph']}_model.pt", out / "gnn_model.pt")
+    shutil.copyfile(reports / "team_lightgbm.txt", out / "team_lightgbm.txt")
+    (out / "team_live.json").write_text(json.dumps({**setup, "graph": "gnn"}))
     print(f"{n:,} payments, {kept} alerts; {(out / 'ledger.db.gz').stat().st_size / 1e6:.1f} MB")
 
 

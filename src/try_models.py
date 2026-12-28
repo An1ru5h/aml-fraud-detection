@@ -98,17 +98,17 @@ def saved_xgboost(X, reports):
     return lambda rows: model.predict_proba(X[rows])[:, 1]
 
 
-def saved_graph(df, X, train, reports, device):
+def saved_graph(df, X, train, reports, device, name="gnn"):
     from gnn import NeighbourhoodGNN
     from graph import Preprocessor, TransactionGraph
     from train_gnn import predict
-    s = json.loads((reports / "gnn.json").read_text())["settings"]
+    s = json.loads((reports / f"{name}.json").read_text())["settings"]
     X = X.drop(columns=s.get("drop", []))
     pre = Preprocessor().fit(X, train)
     num, cat = pre.transform(X)
     graph = TransactionGraph(df, num, cat, k=s["k"], window=60 * s.get("window_hours", 24), device=device)
     model = NeighbourhoodGNN(num.shape[1], pre.cat_sizes).to(device)
-    model.load_state_dict(torch.load(reports / "gnn_model.pt", map_location=device))
+    model.load_state_dict(torch.load(reports / f"{name}_model.pt", map_location=device))
     return lambda rows: predict(model, graph, rows, 4096)
 
 

@@ -104,24 +104,30 @@ Never put the key in a file that you share.
 
 These are for the demo's models on IBM's synthetic data. They say nothing about how well it works on yours.
 
-Tested on the newest 20% of the data: 1,015,751 payments, 1,143 of them laundering. Models learned only from older payments,
+Tested on the newest 20% of the data: 1,015,751 payments, 1,143 of them laundering. From this file, models learned only from older payments,
 and the best one was picked on a separate validation period.
 
 | Model | PR-AUC | Alerts that were right | Laundering caught | False alarms |
 |---|---|---|---|---|
-| **Graph model + LightGBM (used here)** | **0.470** | **72%** | **42%** | **184** |
-| Graph model alone | 0.435 | 65% | 40% | 242 |
+| **New graph model + LightGBM (used here)** | **0.503** | **71%** | **45%** | **206** |
+| New graph model alone | 0.496 | 74% | 43% | 175 |
+| First graph model + LightGBM | 0.470 | 72% | 42% | 184 |
+| First graph model alone | 0.435 | 65% | 40% | 242 |
 | LightGBM alone | 0.341 | 52% | 32% | 338 |
 | XGBoost, the starting point | 0.335 | 45% | 34% | 477 |
 
+The new graph model first learned from IBM's bigger file, 32 million payments from a separate simulated world, and then from
+this one. After the bigger file alone it already scored 0.487 on this file's validation period, against 0.480 for the first
+model, which had learned from this file.
+
 PR-AUC measures how well a model finds rare cases; random guessing would score about 0.001. Replaying the whole test
-period one payment at a time raises exactly the same 661 alerts as scoring it all at once.
+period one payment at a time raises exactly the same 716 alerts as scoring it all at once.
 
 A test of whether the AI's lookups make its reports better is still running, so there is no result to report yet.
 
 ## What it can't do
 
-- **It misses 58% of the laundering.** It caught none of the 144 laundering payments that were not sent by ACH.
+- **It misses 55% of the laundering.** It caught none of the 144 laundering payments that were not sent by ACH.
 - **It learned from synthetic data.** It would need training on a bank's own data before any real use, along with
   security, privacy and legal checks.
 - **An alert is a lead, not proof,** and the score is a ranking, not a probability.

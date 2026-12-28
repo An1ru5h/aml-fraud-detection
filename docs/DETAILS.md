@@ -84,6 +84,20 @@ The winner is the graph model and LightGBM giving their opinions together. Their
 validation period. Each model was trained with one seed. The live engine uses this pair (see "Live scoring"). The saved
 alerts and the reports under test still come from the graph model alone.
 
+## Learning from the bigger file
+
+`notebooks/train_on_kaggle.ipynb` runs `src/train_big.py` on a free Kaggle GPU. It learns from HI-Medium (31.9 million payments), then
+from HI-Small's training period, and is tested on the same period as every other model. No payment is in both files.
+
+| Model | Validation | Test | Alerts right | Laundering caught | False alarms |
+|---|---|---|---|---|---|
+| Graph model, HI-Small only | 0.480 | 0.435 | 65% | 40% | 242 |
+| Graph model, HI-Medium then HI-Small | 0.547 | 0.496 | 74% | 43% | 175 |
+| The same, with LightGBM | 0.555 | 0.503 | 71% | 45% | 206 |
+
+It took 42 minutes. To use the result, put the files from `results.zip` in `reports/` and run
+`python src/team.py data/HI-Small_Trans.csv --graph gnn_big`. This was one run with one seed.
+
 ## Looking further back
 
 The graph model looks at the 24 hours before each transaction. To try 7 days:
@@ -186,7 +200,7 @@ arriving, the cases they form and a money map that grows. You can record a decis
 `GROQ_API_KEY`, and progress is saved if the free limit runs out.
 
 Check: replaying the whole test period (1,015,751 payments) raised the same alerts as scoring the whole file at
-once, for the pair (661 alerts) and for the graph model alone (697 alerts).
+once: 716 alerts for the pair used now, and 697 for the first graph model alone.
 
 ## Results and Power BI
 
