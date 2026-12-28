@@ -4,8 +4,6 @@ The short version is in [README.md](../README.md). Run every command from the pr
 
 Finds suspicious transactions, explains them and drafts a case for a human to approve.
 
-**Status:** step 2 of 5, the graph neural network.
-
 ## Setup (Windows)
 
     python -m venv .venv
@@ -83,6 +81,31 @@ Tries several models on the same features and time split. The best is picked by 
 The winner is the graph model and LightGBM giving their opinions together. Their mix was also chosen on the
 validation period. Each model was trained with one seed. The live engine uses this pair (see "Live scoring"). The saved
 alerts and the reports under test still come from the graph model alone.
+
+## Results of the detection models
+
+These are for the demo's models on IBM's synthetic data. They say nothing about how well it works on yours.
+
+Tested on the newest 20% of the data: 1,015,751 payments, 1,143 of them laundering. From this file, models learned only from older payments,
+and the best one was picked on a separate validation period.
+
+| Model | PR-AUC | Alerts that were right | Laundering caught | False alarms |
+|---|---|---|---|---|
+| **New graph model + LightGBM (used here)** | **0.503** | **71%** | **45%** | **206** |
+| New graph model alone | 0.496 | 74% | 43% | 175 |
+| First graph model + LightGBM | 0.470 | 72% | 42% | 184 |
+| First graph model alone | 0.435 | 65% | 40% | 242 |
+| LightGBM alone | 0.341 | 52% | 32% | 338 |
+| XGBoost, the starting point | 0.335 | 45% | 34% | 477 |
+
+The new graph model first learned from IBM's bigger file, 32 million payments from a separate simulated world, and then from
+this one. After the bigger file alone it already scored 0.487 on this file's validation period, against 0.480 for the first
+model, which had learned from this file.
+
+PR-AUC measures how well a model finds rare cases; random guessing would score about 0.001. Replaying the whole test
+period one payment at a time raises exactly the same 716 alerts as scoring it all at once.
+
+Each model was trained with one random seed, so small differences could change if they were trained again.
 
 ## Learning from the bigger file
 
@@ -178,6 +201,18 @@ in the ledger, writes the report, and gets one chance to fix any id or amount it
 Reports go to `reports/cases_b/`. Progress is saved after every step, so when the free daily
 quota runs out, run the same command again later. `compare_versions.py` scores both versions on
 the alerts they have both done.
+
+Result on 24 alerts (15 laundering, 9 false alarms), both with `openai/gpt-oss-120b`:
+
+| | A | B |
+|---|---|---|
+| Laundering: escalate / needs more information | 1 / 14 | 6 / 9 |
+| False alarm: escalate / needs more information | 3 / 6 | 3 / 6 |
+| Reports with an id or amount not in the evidence | 2 | 1 |
+| Tokens per case | 3,955 | 26,188 |
+
+Neither version closed a case. Version B gives a clear answer more often, but its 9 escalations were right 6 times, and picking 9 of these
+alerts at random would be right at least 6 times in about 55% of tries. So this is not evidence that it can tell the two apart.
 
 ## Live scoring (a real-time simulation)
 

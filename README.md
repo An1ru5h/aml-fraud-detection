@@ -1,191 +1,234 @@
+<!-- readme-gen:start:hero -->
 # AI Payment Investigator
 
-**An open-source investigator for suspicious payments.** Bring your own payments and alerts. It follows the money, writes a
-report with evidence, and checks the AI's payment ids and amounts. A person makes the decision.
+**Follow suspicious money, get the facts, and draft the case. A person makes the decision.**
+<!-- readme-gen:end:hero -->
 
-![The live screen](docs/live-screen.png)
+<!-- readme-gen:start:badges -->
+![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Works with MCP](https://img.shields.io/badge/works%20with-MCP-6E56CF?style=flat-square)
+![Status: learning project](https://img.shields.io/badge/status-learning%20project-F59E0B?style=flat-square)
+<!-- readme-gen:end:badges -->
 
-[Watch the 1-minute demo](docs/demo-video.mp4) of the live screen. It uses IBM's synthetic data: no real people, banks or
-money are involved.
+<!-- readme-gen:start:hook -->
+When a payment is flagged as possible money laundering, someone has to work out what happened: who paid whom, how fast the money
+moved, and whether there is an innocent explanation. This open-source tool does that groundwork on your own payment records. Code
+works out the facts, AI drafts the report, and a person decides.
+<!-- readme-gen:end:hook -->
 
-| You want to | Use |
+![The live demo screen, showing new alerts, a case summary and a map of the money](docs/live-screen.png)
+
+*The live demo, running on IBM's synthetic data. No real people, banks or money. [Watch the 1-minute video](docs/demo-video.mp4).*
+
+<!-- readme-gen:start:quick-start -->
+## Quick start
+
+You need Python 3.10 or newer. No AI key is needed for this part.
+
+```bash
+git clone https://github.com/An1ru5h/aml-fraud-detection.git
+cd aml-fraud-detection
+pip install -r requirements-tool.txt
+python aml.py load examples/payments.csv
+```
+
+It reads 476 invented payments and raises 3 alerts. The last one, shortened:
+
+```text
+ALERT PAY-1301  Northgate Imports -> Sender 1  27,400.00 AUD
+ - [suspicious] Money went Sender 1 to Lakeside Trading to Northgate Imports to Sender 1,
+   ending where it started, 9 hours 0 minutes later.
+ - [suspicious] Northgate Imports received 28,000.00 AUD, then sent 27,400.00 AUD, 98% of it.
+```
+
+The same file holds a payroll that pays 18 people in one minute. It is left alone.
+<!-- readme-gen:end:quick-start -->
+
+## Use your own payments
+
+| You have | Do this |
 |---|---|
-| Investigate alerts from your own system | [Your own data](#use-it-on-your-own-data) |
-| Check payments as they arrive | [Live use](#live-use) |
-| Build it into your app | [The API](#the-api) |
-| Ask Claude or another AI app about your alerts | [The MCP server](#the-mcp-server) |
-| See it working in a few minutes | [The live demo](#try-the-live-demo) |
+| A CSV file | `python aml.py load bank.csv` |
+| A system that also flags payments | `python aml.py load bank.csv --alerts flagged.csv` |
+| A system that keeps saving new files | `python aml.py watch FOLDER` |
+| An app that can send each payment | `python aml.py serve --find-alerts` ([the API](#the-api)) |
+| Claude, or another AI app | [Connect it](#ask-claude) and ask *"Check my payments"* |
 
-## Use it on your own data
+Each payment needs an id, time, sender, receiver, amount and currency. Common column names are recognised. If yours are different,
+say which is which:
 
-You need Python 3.10 or newer, a CSV of payments, and, if you have one, a CSV of the ones your system flagged. To try it
-first, use the invented files in `examples/`:
+```bash
+python aml.py load bank.csv --columns "id=Txn No,sender=Debit Party" --currency AUD --dates day-first
+```
 
-    git clone https://github.com/An1ru5h/aml-fraud-detection.git
-    cd aml-fraud-detection
-    pip install -r requirements-tool.txt
-    python aml.py load examples/payments.csv --alerts examples/alerts.csv
-    python aml.py serve
+It stops instead of guessing when something is unclear, such as whether 03/04/2026 is in March or April. A personal bank statement
+won't load, because it has one account and no separate sender and receiver.
 
-Payments need an id, time, sender, receiver, amount and currency. Common column names are recognised, and it prints which
-column it used for what. If yours are different, say so:
+Then look closer at any payment:
 
-    python aml.py load bank.csv --alerts flagged.csv --columns "id=Txn No,sender=Debit Party" --currency AUD --dates day-first
+```bash
+python aml.py checks PAY-1301         # the facts, worked out by code
+python aml.py investigate PAY-1301    # a report drafted by AI (needs a key, see below)
+```
 
-It stops instead of guessing when something is unclear, such as whether 03/04/2026 is in March or April. Times are kept
-to the minute.
+<!-- readme-gen:start:architecture -->
+## How it works
 
-See the facts about one payment, or ask the AI for a report:
+```mermaid
+flowchart LR
+    A[Your payments] --> B[Checks<br/>code]
+    B --> C[Alert and<br/>linked alerts]
+    S[Your own<br/>alert system] --> C
+    C --> D[Look things up,<br/>draft a report<br/>AI]
+    D --> E[Verify ids<br/>and amounts<br/>code]
+    E --> F[Look for<br/>mistakes<br/>AI]
+    F --> G[Decide<br/>a person]
+```
 
-    python aml.py checks PAY-1292
-    python aml.py investigate PAY-1292
+AI is used for two steps only: writing the report, and looking for mistakes in it. Everything that can be exact is code, because
+code is free, repeatable and easy to test. Nothing in the tool can approve or close a case.
 
-## Live use
+**The checks** are small Python files in [`checks/`](checks). Each one states a fact and names the payments that show it:
 
-**From files.** Watch a folder, and let your system save its payment exports there. New files, and files that grow, are read
-within seconds:
-
-    python aml.py watch C:\bank-exports --currency AUD --dates day-first
-
-**From your app.** Send each payment to the API as it happens:
-
-    python aml.py serve --find-alerts
-
-Either way, every new payment goes through the checks, and an alert is raised when one completes a suspicious pattern. The AI
-is not asked until you ask it.
-
-**Alerts found this way are simple leads.** In a test on 1.5 million of IBM's synthetic payments, the checks flagged only 4%
-of the laundering payments, and 0.6% of a sample of normal ones. They find plain patterns, such as money going in a circle within a day. They don't replace a bank's own detection
-system. If you have one, send its alerts too. The trained model in this project does better on IBM's data, but it isn't used here,
-because it has only ever seen synthetic payments.
-
-**What it can't read:** each payment needs a sender and a receiver, so a personal bank statement, with one account and plus or minus
-amounts, won't load. It doesn't connect to banks by itself. Only load records you are allowed to use, and remember that asking an AI
-sends the payments it looks at to that AI's company.
-
-## How an investigation works
-
-An alert needs seven jobs done. Only two of them use AI, because code is exact, free and easy to test.
-
-| Job | Done by |
+| Check | Looks for |
 |---|---|
-| Link the alert to related ones | Code |
-| Examine the payments: time gaps, totals, amounts just under a limit | Code, in [`checks/`](checks) |
-| Follow the money, and spot it coming back | Code, in [`checks/`](checks) |
-| Look for innocent explanations, such as a payroll | Code, in [`checks/`](checks) |
-| Look things up and write the report | **AI** |
-| Look for mistakes in the report | Code for ids and amounts, then a **second AI step** for the claims |
-| Decide | A person |
+| `came_back` | Money that returns to where it started |
+| `passed_on` | Money that comes in and mostly leaves again within a day |
+| `just_under_limit` | Several payments just under a round limit, such as 10,000 |
+| `many_accounts` | One account dealing with many others within a day |
+| `other_alerts` | Other alerts on the same accounts |
+| `usual_payment` | An innocent explanation, such as a payroll or a regular payment |
 
-**Add your own check.** Each one is a small Python file that states a fact and the payments that show it. Copy one, change it, and the
-AI, the API and the MCP server all use it. [CONTRIBUTING.md](CONTRIBUTING.md) shows how.
+**Add your own** by writing one file. [CONTRIBUTING.md](CONTRIBUTING.md) shows how in three steps.
+<!-- readme-gen:end:architecture -->
+
+## AI reports
+
+Reports use Groq by default. Get a free key from [console.groq.com](https://console.groq.com), save it, and open a new terminal:
+
+```bash
+setx GROQ_API_KEY "your key"          # Windows
+export GROQ_API_KEY="your key"        # Mac or Linux
+```
+
+To use another service, or a model on your own computer, set `AML_AI_URL` and `AML_AI_MODEL` to a server that accepts OpenAI-style chat
+requests with tools. This has been tested only with a stand-in server, not a real local model.
+
+**Read every report critically.** In the first real run, the AI rightly said to escalate, but wrote that money moved "within minutes"
+when it took over two hours. The checks and the second AI step were added because of that. They make such mistakes less likely, not
+impossible.
+
+## Ask Claude
+
+The MCP server lets an AI app look through your records itself. For Claude Code, load your payments, then run this from the project
+folder:
+
+```bash
+claude mcp add payments -- python aml.py mcp
+```
+
+Then ask *"Check my payments. Is there anything I should look at?"* It reads the records fresh each time, so it sees payments that
+arrived a moment ago. Its tools can only read. If it doesn't connect, use full paths to Python and to `aml.py`.
 
 ## The API
 
-`python aml.py serve` prints a link to a page where you can try every request in your browser. Click **Authorize** there and
-paste your key, which `python aml.py key` shows. It is made once and kept in `data/mine/`, which Git ignores.
+`python aml.py serve` prints a link to a page where you can try every request in your browser. Click **Authorize** there and paste the
+key that `python aml.py key` shows.
 
 | Request | What it does |
 |---|---|
 | `POST /v1/payments` | Add payments. Sending one twice is safe |
 | `POST /v1/alerts` | Flag a payment, and get the case it belongs to |
+| `GET /v1/alerts` | List the alerts. Add `?newest=true` for the latest first |
 | `GET /v1/alerts/{id}/case` | The linked alerts and accounts |
-| `GET /v1/payments/{id}/checks` | Exact facts about any payment, worked out by code |
 | `GET /v1/alerts/{id}/evidence` | What both accounts did in the 24 hours before and after |
+| `GET /v1/payments/{id}/checks` | The facts about any payment |
 | `GET /v1/payments/{id}/trail` | Where the money may have gone, or come from |
 | `GET /v1/accounts?account=...` | Who an account pays and is paid by |
 | `POST /v1/alerts/{id}/investigation` | Ask the AI for a report. Collect it with `GET` |
 
-    curl -X POST http://127.0.0.1:8000/v1/alerts/PAY-1292/investigation -H "X-API-Key: YOUR KEY"
+Only your own computer can reach it by default. Before you change that with `--host`, put it behind HTTPS and set your own
+`AML_API_KEY`. There is one key for everyone, no user accounts and no request limits.
 
-No request approves or closes a case.
+## Your data
 
-**Read every report critically.** In the first real run on the example files, the AI rightly recommended escalating the case, but it
-said money moved on "within minutes" when it took over two hours, and missed that six incoming payments were all just under 10,000.
-The checks and the second AI step were added because of that. They make such mistakes less likely, not impossible.
-
-**Where your data goes.** Your payments stay on your computer or server, except when you ask for an AI report: then the
-payments around that alert are sent to the AI service. That is Groq by default (save a free key as `GROQ_API_KEY`). To keep
-everything on your own machine, set `AML_AI_URL` and `AML_AI_MODEL` to a local server that accepts OpenAI-style chat
-requests with tools. That route has been tested only with a stand-in server, not a real local model.
-
-**Before others can reach it:** only your own computer can by default. If you change that with `--host`, put it behind
-HTTPS and set your own `AML_API_KEY`. There is one key for everyone, no user accounts and no request limits.
-
-## The MCP server
-
-It lets an AI app look through your alerts itself. For Claude Code, from the project folder, after loading your data:
-
-    claude mcp add payments -- python aml.py mcp
-
-Then ask *"Check my payments. Is there anything I should look at?"*, or pick `check_my_payments` from the `/` menu. It reads your
-records fresh each time, so it also sees payments that arrived a moment ago. If it can't connect, use full paths to Python and to `aml.py`. Every tool only reads, and what it reads is sent to the AI
-app you use.
+Payments stay on your computer or server until you use AI. An AI report sends the payments it looks at to the AI service you chose, and
+Claude or another connected app receives whatever it reads. Only load records you are allowed to use.
 
 ## Try the live demo
 
-This shows the whole flow on synthetic data, with models that find the alerts. There is no data to download and no training.
+The demo shows a second way to find alerts: models trained on IBM's synthetic data, scoring payments as they arrive.
 
-    python run_demo.py
+```bash
+python run_demo.py
+```
 
-The first run installs what it needs into its own folder, which takes a few minutes. Then the live screen opens in
-your browser: press **Start**, wait about 20 seconds, and press **Open the biggest case**.
+The first run installs about 1 GB into its own folder and takes a few minutes. When the page opens, press **Start**, wait about 20
+seconds, then press **Open the biggest case**.
 
-**To use the AI investigator** (optional), get a free key from [console.groq.com](https://console.groq.com), save it, and
-start the demo again from a new window:
+## How well it works
 
-    setx GROQ_API_KEY "your key"          (Windows)
-    export GROQ_API_KEY="your key"        (Mac or Linux)
+Everything here was measured on IBM's synthetic data. It says nothing about how well the tool would work on yours.
 
-Never put the key in a file that you share.
-
-## How the live demo works
-
-1. **Score.** Two models rate each payment using only what happened before it: a graph neural network that looks at who
-   paid whom, and LightGBM, which looks at the payment's own details.
-2. **Link.** Alerts that share an account within 24 hours become one case, with a map of the money.
-3. **Investigate.** An AI chooses up to 6 lookups in the payment records and drafts a report. Code then checks
-   that every payment id and amount in the report was in the evidence.
-4. **Decide.** A person escalates, asks for more information or closes the case, with a reason. The AI can't decide.
-
-## Results of the detection models
-
-These are for the demo's models on IBM's synthetic data. They say nothing about how well it works on yours.
-
-Tested on the newest 20% of the data: 1,015,751 payments, 1,143 of them laundering. From this file, models learned only from older payments,
-and the best one was picked on a separate validation period.
+**Finding laundering with the trained models (the demo).** Tested on the newest 1,015,751 payments, 1,143 of them laundering:
 
 | Model | PR-AUC | Alerts that were right | Laundering caught | False alarms |
 |---|---|---|---|---|
-| **New graph model + LightGBM (used here)** | **0.503** | **71%** | **45%** | **206** |
-| New graph model alone | 0.496 | 74% | 43% | 175 |
-| First graph model + LightGBM | 0.470 | 72% | 42% | 184 |
-| First graph model alone | 0.435 | 65% | 40% | 242 |
-| LightGBM alone | 0.341 | 52% | 32% | 338 |
 | XGBoost, the starting point | 0.335 | 45% | 34% | 477 |
+| **Graph model + LightGBM, used in the demo** | **0.503** | **71%** | **45%** | **206** |
 
-The new graph model first learned from IBM's bigger file, 32 million payments from a separate simulated world, and then from
-this one. After the bigger file alone it already scored 0.487 on this file's validation period, against 0.480 for the first
-model, which had learned from this file.
+PR-AUC measures how well a model finds rare cases; random guessing would score about 0.001. [All six models are compared
+here](docs/DETAILS.md#results-of-the-detection-models).
 
-PR-AUC measures how well a model finds rare cases; random guessing would score about 0.001. Replaying the whole test
-period one payment at a time raises exactly the same 716 alerts as scoring it all at once.
+**Finding laundering with the checks (your own data).** They flagged 4% of laundering payments, and 0.6% of a sample of normal ones. They
+catch plain patterns and miss most of the rest. The trained models aren't used on your data, because they have only seen synthetic payments.
 
-A test of whether the AI's lookups make its reports better is still running, so there is no result to report yet.
+**Do lookups make the AI's reports better?** The same AI model wrote reports on 24 alerts, with and without looking things up:
+
+| | Without lookups | With lookups |
+|---|---|---|
+| Laundering it escalated | 1 of 15 | **6 of 15** |
+| False alarms it escalated | 3 of 9 | 3 of 9 |
+| Cases it left undecided | 20 of 24 | 15 of 24 |
+| Text used per case (tokens) | 3,955 | 26,188 |
+
+Lookups helped it commit to an answer more often, at over 6 times the cost. **This doesn't show that it can tell laundering from false
+alarms:** picking 9 of these 24 alerts at random would do as well about half the time. The test was run before the checks and the second
+AI step were added.
 
 ## What it can't do
 
-- **It misses 55% of the laundering.** It caught none of the 144 laundering payments that were not sent by ACH.
-- **It learned from synthetic data.** It would need training on a bank's own data before any real use, along with
-  security, privacy and legal checks.
-- **An alert is a lead, not proof,** and the score is a ranking, not a probability.
-- Each model was trained with one random seed, so small differences could change if they were trained again.
+- **It can't replace a bank's detection system.** Even the trained models miss 55% of the laundering, and they caught none of the 144
+  laundering payments that were not sent by ACH.
+- **It can't prove anything.** An alert is a lead, and a score is only an order to look at things in.
+- **It doesn't connect to banks.** You bring the payments.
+- **It isn't a compliance product.** Real use would need testing on real cases, along with security, privacy and legal checks.
 
-## More
+<!-- readme-gen:start:tree -->
+## What is where
 
-- [How each part works, and how to train it yourself](docs/DETAILS.md)
-- [The MCP server for the IBM data](docs/DETAILS.md#the-mcp-server)
-- [Where the demo data comes from, and its licence](demo/README.md)
+```text
+aml.py          every command for your own payments
+checks/         the checks, one small file each
+src/            the API, MCP server, AI investigator and model training
+app/            the review and live screens
+demo/           the small dataset and trained models for the demo
+examples/       invented payments to try
+notebooks/      training on a free Kaggle GPU
+tests/          run them with: python -m pytest
+```
+<!-- readme-gen:end:tree -->
 
-This is a learning project, not a compliance product. The code is under the [MIT licence](LICENSE); the demo data has
-[its own](demo/README.md).
+[How each part works, and how to train the models yourself](docs/DETAILS.md)
+
+## Contributing
+
+The most useful thing to add is a new check, and you don't need to know any AI to write one. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md). Never put real payments, names or keys in an issue.
+
+<!-- readme-gen:start:footer -->
+## License
+
+The code is under the [MIT licence](LICENSE). The demo data comes from IBM and has [its own licence](demo/README.md).
+<!-- readme-gen:end:footer -->
