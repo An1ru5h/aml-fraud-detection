@@ -1,4 +1,6 @@
-"""Read other people's CSV files: work out which column is which, and refuse to guess where a guess could be wrong."""
+"""Read other people's CSV and Excel files: work out which column is which, and refuse to guess where a guess could be wrong."""
+import hashlib
+import importlib.util
 import re
 
 import pandas as pd
@@ -6,8 +8,8 @@ import pandas as pd
 NAMES = {
     "id": "id transactionid paymentid txnid txid transactionref transactionreference paymentref reference ref",
     "time": "time timestamp datetime date transactiondate transactiontime paymentdate bookingdate valuedate createdat",
-    "sender": "sender from fromaccount senderaccount sourceaccount source payer payeraccount debitaccount originator nameorig",
-    "receiver": "receiver to toaccount receiveraccount destinationaccount destination payee payeeaccount creditaccount beneficiary beneficiaryaccount namedest recipient",
+    "sender": "sender from fromaccount senderaccount sourceaccount source payer payeraccount debitaccount debitparty paidby fromname sendername payername originator nameorig",
+    "receiver": "receiver to toaccount receiveraccount destinationaccount destination payee payeeaccount creditaccount creditparty paidto toname receivername payeename beneficiary beneficiaryaccount namedest recipient",
     "amount": "amount amountpaid paid paidamount value transactionamount paymentamount",
     "currency": "currency ccy paymentcurrency paidcurrency currencycode",
     "received_amount": "receivedamount amountreceived", "received_currency": "receivedcurrency receivingcurrency",
@@ -74,17 +76,31 @@ def amounts(col, name):
 
 
 def read(path):
+    if str(path).lower().endswith(".xlsx"):  # the first sheet
+        engine = "openpyxl" if importlib.util.find_spec("openpyxl") else "calamine"  # the website has only the second
+        df = pd.read_excel(path, dtype=str, keep_default_na=False, na_filter=False, engine=engine)
+        return df[(df != "").any(axis=1)].reset_index(drop=True)
     try:
         return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
     except UnicodeDecodeError:
         return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="cp1252")
 
 
-def payments(path, columns=None, currency=None, dates=None):
+def make_ids(df):
+    """For files without a payment id. Made from the row itself, so loading the same file again adds nothing twice."""
+    rows = df.astype(str).apply(lambda r: "\x1f".join(v.strip() for v in r), axis=1)
+    nth = rows.groupby(rows).cumcount()
+    return [f"ROW-{hashlib.sha256(f'{r}|{n}'.encode()).hexdigest()[:10].upper()}" for r, n in zip(rows, nth)]
+
+
+def payments(path, columns=None, currency=None, dates=None, no_ids=False):
     """Returns the payments as dicts for Books.add_payments, which column was used for what, and any warnings."""
     df = read(path)
     if df.empty:
         raise ValueError(f"{path} has no rows")
+    if no_ids:
+        df["made id"] = make_ids(df)
+        columns = {**(columns or {}), "id": "made id"}
     use = match(list(df.columns), NAMES, columns or {})
     missing = [f for f in NEEDED if f not in use]
     if missing:

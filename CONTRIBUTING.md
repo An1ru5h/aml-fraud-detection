@@ -24,7 +24,8 @@ def check(case):
 **3. Add a test** to `tests/test_checks.py`: one case where it should speak up, and one where it should stay quiet. Then run
 `python -m pytest tests/test_checks.py`.
 
-That's all. The AI, the API and the MCP server pick it up by themselves.
+The AI, the API and the MCP server pick it up by themselves. For the website, also add the file's name to `FILES` in `src/browser.js`; a test
+reminds you.
 
 ## What a check can use
 
@@ -49,3 +50,16 @@ To keep a check private, put it in your own folder and set `AML_CHECKS` to that 
 
 Open an issue with the command you ran and the message you got. **Never include real payments, names, account numbers or keys.**
 Change them first, or show it with the files in `examples/`.
+
+## Changing the website's screens
+
+They are in `web/`, written with React and Tailwind. You need [Node.js](https://nodejs.org) 22 or newer.
+
+```
+npm install
+npm start        # builds, then shows the website at http://127.0.0.1:8080
+npm test
+```
+
+`npm start` builds once, so run it again after a change. Browsers can't read JSX, so esbuild turns it into normal JavaScript.
+The built files in `site/` are part of the repository, because GitHub Pages serves them as they are: run `npm run build` and commit them too.

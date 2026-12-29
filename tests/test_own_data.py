@@ -46,10 +46,10 @@ def test_loading_twice_adds_nothing(example, capsys):
 
 def test_strange_columns_and_money(tmp_path):
     f = tmp_path / "p.csv"
-    f.write_text('Txn,When,Debit Party,To Account,Total\nA/1,13/02/2026 09:15,X,Y,"$1,234.50"\n', encoding="cp1252")
+    f.write_text('Txn,When,Party One,To Account,Total\nA/1,13/02/2026 09:15,X,Y,"$1,234.50"\n', encoding="cp1252")
     with pytest.raises(ValueError, match="sender"):
         load_csv.payments(f, {"id": "Txn", "time": "When", "amount": "Total"}, "AUD")
-    use = {"id": "Txn", "time": "When", "sender": "Debit Party", "amount": "Total"}
+    use = {"id": "Txn", "time": "When", "sender": "Party One", "amount": "Total"}
     with pytest.raises(ValueError, match="--currency"):
         load_csv.payments(f, use)
     rows, _, _ = load_csv.payments(f, use, "AUD")

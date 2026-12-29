@@ -22,22 +22,43 @@ def scan(books, checks=None, most=None):
         con.execute("CREATE TABLE IF NOT EXISTS scanned (id INTEGER PRIMARY KEY)")
         con.commit()
         todo = [r[0] for r in con.execute("SELECT id FROM tx WHERE id NOT IN (SELECT id FROM scanned) ORDER BY t, id LIMIT ?", (most or -1,))]
-    raised = []
+    raised, seen = [], []
+
+    def save(alert=None):  # saving is slow, so payments without an alert are saved together
+        with books._write() as con:
+            new = alert and con.execute("INSERT OR IGNORE INTO alert VALUES (?,?,?)", alert).rowcount
+            con.executemany("INSERT OR IGNORE INTO scanned VALUES (?)", ((n,) for n in seen))
+            con.commit()
+        seen.clear()
+        return new
+
     for i in todo:
         me, facts = f"T{i}", checking.run(books, f"T{i}", checks, live=True)["facts"]
-        with books._write() as con:
-            def told(f):  # one alert per pattern, not one for every payment that adds to it
-                ids = [int(p[1:]) for p in f["payments"] if p != me]
-                rows = con.execute(f"SELECT reason FROM alert WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
-                return any(r[0].startswith(FOUND) and f["check"] in r[0][len(FOUND):].split(", ") for r in rows)
-            names = sorted({f["check"] for f in facts if f["points_to"] == "suspicious" and me in f["payments"] and not told(f)})
-            if names:
-                score = SCORES.get(len(names), 0.9) - (0.2 if any(f["points_to"] == "ordinary" for f in facts) else 0)
-                if con.execute("INSERT OR IGNORE INTO alert VALUES (?,?,?)", (i, round(score, 2), FOUND + ", ".join(names))).rowcount:
-                    raised.append(me)
-            con.execute("INSERT OR IGNORE INTO scanned VALUES (?)", (i,))
-            con.commit()
+        names = sorted({f["check"] for f in facts if f["points_to"] == "suspicious" and me in f["payments"] and not told(books, me, f)})
+        seen.append(i)
+        if names:
+            score = SCORES.get(len(names), 0.9) - (0.2 if any(f["points_to"] == "ordinary" for f in facts) else 0)
+            if save((i, round(score, 2), FOUND + ", ".join(names))):
+                raised.append(me)
+        elif len(seen) >= 100:
+            save()
+    save()
     return raised
+
+
+def told(books, me, fact):
+    """Has this pattern had its alert? One is enough, rather than one for every payment that adds to it."""
+    ids = [int(p[1:]) for p in fact["payments"] if p != me]
+    with books._open() as con:
+        rows = con.execute(f"SELECT reason FROM alert WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+    return any(r[0].startswith(FOUND) and fact["check"] in r[0][len(FOUND):].split(", ") for r in rows)
+
+
+def left(books):
+    """How many payments haven't been checked yet."""
+    with books._write() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS scanned (id INTEGER PRIMARY KEY)")
+        return con.execute("SELECT COUNT(*) FROM tx WHERE id NOT IN (SELECT id FROM scanned)").fetchone()[0]
 
 
 def describe(books, ids):

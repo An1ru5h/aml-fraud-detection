@@ -44,6 +44,7 @@ class Case:
 
     def __init__(self, books, alert_id, days=7, live=False):
         self.books, self.days, self.live = books, days, live
+        self._names = {}
         with books._open() as con:
             row = books._row(con, alert_id)
             self._alerts = {r["id"] for r in con.execute("SELECT id FROM alert")}
@@ -51,7 +52,10 @@ class Case:
         self._seen = {}
 
     def _payment(self, con, r):
-        name = lambda i: con.execute("SELECT name FROM account WHERE id = ?", (i,)).fetchone()[0]
+        def name(i):
+            if i not in self._names:
+                self._names[i] = con.execute("SELECT name FROM account WHERE id = ?", (i,)).fetchone()[0]
+            return self._names[i]
         return Payment(f"T{r['id']}", self.books.base + timedelta(minutes=r["t"]), name(r["sender"]), name(r["receiver"]), r["paid"],
                        r["paid_currency"], r["received"], r["received_currency"], r["format"], r["id"] in self._alerts)
 

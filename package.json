@@ -1,0 +1,22 @@
+{
+  "name": "payment-investigator-website",
+  "private": true,
+  "description": "The website's screens. Python does the checking: see src/browser.py.",
+  "type": "module",
+  "scripts": {
+    "build": "npm run css -- --minify && npm run js -- --minify",
+    "css": "tailwindcss -i web/style.css -o site/app.css",
+    "js": "esbuild web/app.jsx --bundle --jsx=automatic --target=es2022 --legal-comments=eof --outfile=site/app.js",
+    "test": "node --test \"web/*.test.js\"",
+    "start": "npm run build && esbuild --servedir=. --serve=127.0.0.1:8080"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5"
+  }
+}

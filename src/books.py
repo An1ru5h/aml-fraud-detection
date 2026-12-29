@@ -152,6 +152,25 @@ class Books(Ledger):
             con.commit()
         return len(rows)
 
+    def has(self, ref, sender):
+        with self._open() as con:
+            return bool(con.execute("SELECT 1 FROM ref JOIN tx USING (id) JOIN account ON account.id = tx.sender WHERE ref = ? AND name = ?",
+                                    (ref, sender)).fetchone())
+
+    def clear(self):
+        """Delete every payment, alert and report. Refused while the AI is working on one."""
+        with self._write() as con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("SELECT 1 FROM job WHERE state IN ('queued', 'working')").fetchone():
+                raise Conflict("The AI is still writing a report. Wait for it to finish, then try again.")
+            there = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("tx", "ref", "alert", "job", "account", "scanned"):
+                if table in there:
+                    con.execute(f"DELETE FROM {table}")
+            con.execute("UPDATE info SET n = 0")
+            con.commit()
+            con.execute("VACUUM")  # so the deleted payments are gone from the file too
+
     # ---------- your ids and ours ----------
     def inside(self, ref):
         with self._open() as con:

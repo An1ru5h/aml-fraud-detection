@@ -21,8 +21,18 @@ works out the facts, AI drafts the report, and a person decides.
 
 *The live demo, running on IBM's synthetic data. No real people, banks or money. [Watch the 1-minute video](docs/demo-video.mp4).*
 
+## Try it now, with no install
+
+**[Open the Payment investigator](https://an1ru5h.github.io/aml-fraud-detection/)**, then press **Open the example**, or choose your own Excel or CSV
+file.
+
+![A 3D map of the money: six senders pay Lakeside Trading, and 27,400 comes back to Sender 1. Taller blocks received more](docs/payment-checker.png)
+
+**Your file never leaves your computer.** There is no server: the checks run inside your browser tab, the page is blocked from sending data
+to other sites, and closing the tab deletes everything. The first visit downloads about 20 MB, so it can take up to a minute.
+
 <!-- readme-gen:start:quick-start -->
-## Quick start
+## Quick start for developers
 
 You need Python 3.10 or newer. No AI key is needed for this part.
 
@@ -49,7 +59,8 @@ The same file holds a payroll that pays 18 people in one minute. It is left alon
 
 | You have | Do this |
 |---|---|
-| A CSV file | `python aml.py load bank.csv` |
+| An Excel or CSV file, and no wish to type commands | [Open the website](https://an1ru5h.github.io/aml-fraud-detection/) |
+| A CSV or Excel file | `python aml.py load bank.csv` |
 | A system that also flags payments | `python aml.py load bank.csv --alerts flagged.csv` |
 | A system that keeps saving new files | `python aml.py watch FOLDER` |
 | An app that can send each payment | `python aml.py serve --find-alerts` ([the API](#the-api)) |
@@ -209,6 +220,9 @@ AI step were added.
 ## What is where
 
 ```text
+index.html      the website
+web/            its screens (React and Tailwind); npm run build turns them into site/
+site/           the built screens, which index.html loads
 aml.py          every command for your own payments
 checks/         the checks, one small file each
 src/            the API, MCP server, AI investigator and model training
