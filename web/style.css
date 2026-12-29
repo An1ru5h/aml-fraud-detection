@@ -1,40 +1,36 @@
 @import "tailwindcss" source(".");
 
-@font-face { font-family: "Bricolage Grotesque"; src: url("fonts/bricolage-grotesque.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Familjen Grotesk"; src: url("fonts/familjen-grotesk.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 
-/* Dark is the picture of the money. Light is where you read and decide. */
+/* Yellow means one of two things: the thing to do next, or the money that matters. */
 @theme {
   --font-sans: "Instrument Sans", system-ui, sans-serif;
-  --font-title: "Bricolage Grotesque", system-ui, sans-serif;
-  --color-night: #1f1d55;
-  --color-night-deep: #15133f;
-  --color-night-raised: #322f7c;
-  --color-night-line: #8e93e0;
-  --color-night-soft: #cfd2f7;
-  --color-page: #eef0fc;
-  --color-ink: #1f1d55;
-  --color-soft: #52517f;
-  --color-line: #cdd0ec;
-  --color-edge: #7f82b5;
-  --color-link: #3b37b8;
-  --color-gold: #ffd23f;
-  --color-gold-ink: #1c1a4a;
-  --color-bad: #7a1236;
-  --color-bad-soft: #ffe1e9;
+  --font-title: "Familjen Grotesk", system-ui, sans-serif;
+  --color-page: #0b2e2f;
+  --color-deep: #082324;
+  --color-panel: #123c3d;
+  --color-raised: #17484a;
+  --color-ink: #eaf3ef;
+  --color-soft: #b5cec8;
+  --color-line: #2a5a5a;
+  --color-edge: #6b9b95;
+  --color-gold: #f6bd4a;
+  --color-gold-ink: #14282a;
+  --color-bad: #ffd9ce;
+  --color-bad-panel: #4d2520;
 }
 
 @layer base {
+  html { color-scheme: dark; }
   body { @apply bg-page text-ink font-sans text-base; }
   h1, h2, h3 { @apply font-title font-semibold leading-tight; }
   button, summary, label[for] { cursor: pointer; }
-  :focus-visible { outline: 3px solid var(--color-link); outline-offset: 2px; }
-  .on-night :focus-visible { outline-color: var(--color-gold); }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 3px solid var(--color-gold); outline-offset: 2px; }
 }
 
-@utility floor {
-  background-image: radial-gradient(#3a3785 1.3px, transparent 1.3px);
-  background-size: 26px 26px;
+@media print {
+  :root { color-scheme: light; --color-ink: #000; --color-soft: #333; --color-line: #bbb; --color-edge: #777; --color-gold: #000; }
+  body { background: #fff; }
 }
-
-@media print { body { @apply bg-white; } }

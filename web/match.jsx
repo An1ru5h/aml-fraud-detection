@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Problem, Top } from "./parts.jsx";
+import { Button, Problem, Title } from "./parts.jsx";
 import { count } from "./words.js";
 
 const FIELDS = [["time", "Date and time"], ["amount", "Amount"], ["sender", "Who paid"], ["receiver", "Who was paid"], ["currency", "Currency"], ["id", "Payment number or id"]];
@@ -19,17 +19,11 @@ export function Match({ file, name, before, load, cancel, problem }) {
     load({ file: file.file, columns, currency: picked.currency.startsWith("all:") ? picked.currency.slice(4) : null, no_ids: picked.id === "none", dates: dates || null }, { picked, dates });
   }
 
-  const box = need => `mt-1.5 min-h-12 w-full rounded-[10px] bg-white px-3 font-normal ${need ? "border-2 border-link" : "border border-edge"}`;
+  const box = need => `mt-1.5 min-h-12 w-full rounded-md bg-deep px-3 font-normal ${need ? "border-2 border-gold" : "border border-edge"}`;
   return (
     <>
-      <Top>
-        <div className="mx-auto max-w-[1320px] px-5 pt-4 pb-9 sm:px-10">
-          <h1 className="text-[2.5rem]">Is this right?</h1>
-          <p className="mt-2 max-w-3xl text-lg wrap-anywhere text-night-soft">{name} has {count(file.rows, "payment")}. Check that each box shows the right column from your file.</p>
-        </div>
-      </Top>
-      <main className="mx-auto flex max-w-[1320px] flex-col gap-8 px-5 py-8 sm:px-10">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Title text={`${name} has ${count(file.rows, "payment")}. Check that each box shows the right column from your file.`}>Is this right?</Title>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {FIELDS.map(([field, title]) => (
             <label key={field} className="font-semibold">{title}
               <select className={box(!picked[field])} value={picked[field]} onChange={e => set(field, e.target.value)}>
@@ -57,7 +51,6 @@ export function Match({ file, name, before, load, cancel, problem }) {
         </section>
         <Problem text={missing || problem} />
         <div className="flex flex-wrap gap-3"><Button onClick={go}>Check these payments</Button><Button kind="light" onClick={cancel}>Choose another file</Button></div>
-      </main>
     </>
   );
 }

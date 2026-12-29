@@ -25,16 +25,16 @@ export function Picture({ scene, whole = scene, turn, flat, label, ...rest }) {
     <div ref={holder} className="overflow-hidden">
       <svg viewBox={view.join(" ")} role="img" aria-label={label} className="mx-auto block max-h-[660px] w-full overflow-visible select-none" {...rest}>
         <defs>
-          <marker id="blue" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" refX="12" refY="9" orient="auto"><path d="M2 2l13 7-13 7z" fill="#9db7ff" /></marker>
-          <marker id="gold" markerUnits="userSpaceOnUse" markerWidth="22" markerHeight="22" refX="13" refY="11" orient="auto"><path d="M2 2l17 9-17 9z" fill="#ffd23f" /></marker>
+          <marker id="blue" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" refX="12" refY="9" orient="auto"><path d="M2 2l13 7-13 7z" fill="#8fd0c4" /></marker>
+          <marker id="gold" markerUnits="userSpaceOnUse" markerWidth="22" markerHeight="22" refX="13" refY="11" orient="auto"><path d="M2 2l17 9-17 9z" fill="#f6bd4a" /></marker>
         </defs>
-        <g fill="none" stroke="#35327d">{floor.map((p, i) => <polyline key={i} points={p} />)}</g>
-        <g fill="none" stroke="#15133f" strokeWidth="5">{shadows.map((p, i) => <polyline key={i} points={p} />)}</g>
+        <g fill="none" stroke="#1b5051">{floor.map((p, i) => <polyline key={i} points={p} />)}</g>
+        <g fill="none" stroke="#061c1d" strokeWidth="5">{shadows.map((p, i) => <polyline key={i} points={p} />)}</g>
         {faces.map((f, i) => <polygon key={i} points={f.points} fill={f.fill} />)}
-        {lines.map((l, i) => <polyline key={i} points={l.points} fill="none" stroke={l.gold ? "#ffd23f" : "#9db7ff"} strokeWidth={l.w} strokeLinecap="round" strokeLinejoin="round" markerEnd={`url(#${l.gold ? "gold" : "blue"})`} />)}
+        {lines.map((l, i) => <polyline key={i} points={l.points} fill="none" stroke={l.gold ? "#f6bd4a" : "#8fd0c4"} strokeWidth={l.w} strokeLinecap="round" strokeLinejoin="round" markerEnd={`url(#${l.gold ? "gold" : "blue"})`} />)}
         {labels.map(l => (
-          <g key={l.id} fill="#1c1a4a" textAnchor="middle">
-            <rect x={l.x} y={l.y} width={l.w} height={l.h} rx="8" fill={l.gold ? "#ffd23f" : "#ffffff"} />
+          <g key={l.id} fill="#14282a" textAnchor="middle">
+            <rect x={l.x} y={l.y} width={l.w} height={l.h} rx="8" fill={l.gold ? "#f6bd4a" : "#eaf3ef"} />
             <text x={l.x + l.w / 2} y={l.y + 18 * look.zoom} fontSize={15 * look.zoom} fontWeight="600">{l.name}</text>
             {l.sub && <text x={l.x + l.w / 2} y={l.y + 35 * look.zoom} fontSize={14 * look.zoom}>{l.sub}</text>}
           </g>
@@ -74,10 +74,10 @@ export function MoneyMap({ payments, story }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p className="text-night-soft">{story.mixed ? "These payments are in different currencies, so the blocks are all the same height." : flat ? "Thicker lines are bigger payments." : "Taller block = more money received. Drag to turn."}</p>
+        <p className="text-soft">{story.mixed ? "These payments are in different currencies, so the blocks are all the same height." : flat ? "Thicker lines are bigger payments." : "Taller block = more money received. Drag to turn."}</p>
         <div className="flex flex-wrap gap-2">
-          {!flat && <><Button kind="night" onClick={() => setTurn(t => keep(t + 0.14))}>Turn left</Button><Button kind="night" onClick={() => setTurn(t => keep(t - 0.14))}>Turn right</Button></>}
-          <Button kind="night" onClick={() => setFlat(!flat)}>{flat ? "3D map" : "Flat map"}</Button>
+          {!flat && <><Button kind="small" onClick={() => setTurn(t => keep(t + 0.14))}>Turn left</Button><Button kind="small" onClick={() => setTurn(t => keep(t - 0.14))}>Turn right</Button></>}
+          <Button kind="small" onClick={() => setFlat(!flat)}>{flat ? "3D map" : "Flat map"}</Button>
         </div>
       </div>
       <Picture scene={scene} whole={whole} turn={turn} flat={flat} label={"Map of the money. " + scene.blocks.map(b => `${b.name} ${b.sub}`.trim()).join(", ")}

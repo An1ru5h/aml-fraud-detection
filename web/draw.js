@@ -16,9 +16,9 @@ export function draw({ blocks, arrows }, { turn = 0, flat = false, zoom = 1 }) {
 
   const faces = [];
   for (const b of blocks.toSorted((p, q) => p.x * s + p.y * c - (q.x * s + q.y * c))) {
-    const [top, light, dark] = b.gold ? ["#ffe27a", "#e9b51c", "#bd8a00"] : ["#ffffff", "#c1c8f3", "#8f99dc"];
+    const [top, light, dark] = b.gold ? ["#ffd98a", "#e2a531", "#ad7714"] : ["#e2f1ec", "#9cc4bb", "#649a95"];
     const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * b.w, y * b.w]);
-    faces.push({ points: text(q.map(([x, y]) => at(b.x + x * 1.35, b.y + y * 1.35, 0))), fill: "#15133f" });
+    faces.push({ points: text(q.map(([x, y]) => at(b.x + x * 1.35, b.y + y * 1.35, 0))), fill: "#061c1d" });
     if (!flat) [[0, 1, 0, -1], [1, 2, 1, 0], [2, 3, 0, 1], [3, 0, -1, 0]].forEach(([i, j, x, y]) => {
       if (x * s + y * c <= 0.001) return;
       const side = [[q[i], 0], [q[j], 0], [q[j], b.h], [q[i], b.h]].map(([p, z]) => at(b.x + p[0], b.y + p[1], z));
